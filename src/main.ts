@@ -100,14 +100,9 @@ function optionFor(fromNorth: boolean, card: Card): MoveOption | undefined {
   return currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
 }
 
-function renderHand(
-  seat: 'north' | 'south',
-  mask: number,
-  container: HTMLElement,
-  subtitle: string,
-): void {
+function renderHand(seat: 'north' | 'south', mask: number, container: HTMLElement): void {
   const seatId = seat === 'north' ? '北 · North' : '南 · South';
-  container.replaceChildren(seatLabel(seatId, subtitle));
+  container.replaceChildren(seatLabel(seatId));
 
   const handDiv = document.createElement('div');
   handDiv.className = 'hand';
@@ -155,11 +150,6 @@ function renderDefender(seat: 'west' | 'east', playedMask: number, container: HT
     log.className = 'play-log';
     for (const card of played) log.append(makeStaticCard(card, 'played mini'));
     container.append(log);
-  } else {
-    const note = document.createElement('span');
-    note.className = 'hidden-note';
-    note.textContent = '牌面隐藏';
-    container.append(note);
   }
 }
 
@@ -213,13 +203,12 @@ function renderTrick(): void {
 function renderStats(): void {
   if (!problem || !game) return;
   const view = game.view();
-  const kind = problem.targetKind === 'safe' ? '稳' : '冲';
   const currentBest = view.status === 'playing' && game.northSouthToPlay
     ? `${Math.round(view.bestWinRate * 100)}%`
     : '—';
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
-    { key: '目标', value: `≥ ${view.target}`, unit: `墩 · ${kind}`, accent: true },
+    { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
     { key: '已得', value: `${view.tricksNS}`, unit: `/ ${problem.roundLimit} 墩`, done: view.tricksNS > 0 },
   ];
 
@@ -292,10 +281,9 @@ function renderMessage(): void {
 
 function renderMasthead(): void {
   if (!problem) return;
-  const kind = problem.targetKind === 'safe' ? '确保' : '冲击';
   dealNoEl.textContent = String(dealIndex).padStart(3, '0');
   const rate = statVisibility.rate ? ` · 首攻 ${Math.round(problem.successRate * 100)}%` : '';
-  dealKindEl.textContent = `${kind} ${problem.target} 墩${rate}`;
+  dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
 function render(): void {
@@ -310,8 +298,8 @@ function render(): void {
 
   renderStats();
   renderMasthead();
-  renderHand('north', game.north, northEl, game.leader === NORTH && game.trick.length === 0 ? '领出' : '');
-  renderHand('south', game.south, southEl, game.leader === SOUTH && game.trick.length === 0 ? '领出' : '');
+  renderHand('north', game.north, northEl);
+  renderHand('south', game.south, southEl);
   renderDefender('west', game.westPlayed, westEl);
   renderDefender('east', game.eastPlayed, eastEl);
   renderTrick();
