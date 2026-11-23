@@ -121,6 +121,7 @@ export class LineSolver {
 
   probability(): number {
     if (this.total === 0) return 0;
+    this.localSearchBudget = this.exactBudget;
     const belief = this.layouts.map((_, i) => i);
     const value = this.search(belief, this.initialState());
     return value / this.total;
@@ -129,6 +130,7 @@ export class LineSolver {
   /** Honest success probability from a belief set and a position (game hook). */
   probabilityFor(belief: readonly number[], state: LineState): number {
     if (belief.length === 0) return 0;
+    this.localSearchBudget = this.exactBudget;
     const list = belief.slice();
     const total = this.weightOf(list);
     if (total === 0) return 0;
@@ -145,6 +147,9 @@ export class LineSolver {
   }
 
   private readonly winMemo = new Map<string, number[]>();
+  /** Work budget for the exhaustive defender tie-break, reset per entry call. */
+  private localSearchBudget = 1500;
+  private readonly exactBudget = 1500;
 
   private winSet(belief: number[], state: LineState): number[] {
     if (belief.length === 0) return [];
@@ -311,66 +316,70 @@ export class LineSolver {
   private defenderValue(belief: number[], state: LineState, seat: Seat): number {
     const options = belief.map((index) => this.defenderOptions(index, state, seat));
 
-    // Exact adversarial tie-break when the equal-card choices are enumerable:
-    // the defence assigns every layout to one of its double-dummy optimal
-    // cards, minimising the declarer's total value over the resulting
-    // partition. Beyond the cap we fall back to the deterministic low card.
-    const combinations = options.reduce((product, list) => product * Math.max(1, list.length), 1);
-    if (combinations <= 512) {
-      const cache = new Map<string, number>();
-      const assignment: (Card | null)[] = new Array(belief.length).fill(null);
-      let worst = Infinity;
+    // The defence must not advertise anything by picking one equal card over
+    // another: it assigns every layout to one of its double-dummy optimal
+    // cards, minimising the declarer's total over the resulting partition.
+    // Enumerating all partitions is hopeless, so this is a local search
+    // (reassign one layout at a time while the total drops).
+    const assign: (Card | null)[] = options.map((list) => list[0] ?? null);
+    const branchCache = new Map<string, number>();
 
-      const walk = (i: number): void => {
-        if (i === belief.length) {
-          const groups = new Map<string, number[]>();
-          for (let j = 0; j < belief.length; j++) {
-            const key = assignment[j] === null ? 'x' : String(assignment[j]);
-            const list = groups.get(key);
-            if (list) list.push(belief[j]);
-            else groups.set(key, [belief[j]]);
-          }
-          let sum = 0;
-          for (const [key, indices] of groups) {
-            const cacheKey = `${key}:${indices.join(',')}`;
-            let value = cache.get(cacheKey);
-            if (value === undefined) {
-              value = this.search(
-                indices,
-                this.push(state, seat, key === 'x' ? null : Number(key)),
-              );
-              cache.set(cacheKey, value);
+    // The search is exact but expensive; keep a global budget so a whole
+    // solve stays interactive, then fall back to the deterministic low card.
+    const exhaustive = this.localSearchBudget > 0;
+    if (exhaustive) this.localSearchBudget -= belief.length;
+
+    const branchValue = (key: string, card: Card | null, indices: number[]): number => {
+      const cacheKey = `${key}#${indices.length}:${indices[0] ?? -1}:${indices[indices.length - 1] ?? -1}`;
+      const cached = branchCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      const value = this.search(indices, this.push(state, seat, card));
+      branchCache.set(cacheKey, value);
+      return value;
+    };
+
+    const groupsOf = (a: readonly (Card | null)[]): Map<string, number[]> => {
+      const groups = new Map<string, number[]>();
+      for (let i = 0; i < belief.length; i++) {
+        const key = a[i] === null ? 'x' : String(a[i]);
+        const list = groups.get(key);
+        if (list) list.push(belief[i]);
+        else groups.set(key, [belief[i]]);
+      }
+      return groups;
+    };
+
+    const total = (a: readonly (Card | null)[]): number => {
+      let sum = 0;
+      for (const [key, indices] of groupsOf(a)) {
+        sum += branchValue(key, key === 'x' ? null : Number(key), indices);
+      }
+      return sum;
+    };
+
+    let current = total(assign);
+    if (exhaustive) {
+      for (let pass = 0; pass < 2; pass++) {
+        let improved = false;
+        for (let i = 0; i < belief.length; i++) {
+          const original = assign[i];
+          for (const alt of options[i]) {
+            if (alt === original) continue;
+            assign[i] = alt;
+            branchCache.clear();
+            const candidate = total(assign);
+            if (candidate < current - 1e-9) {
+              current = candidate;
+              improved = true;
+              break;
             }
-            sum += value;
-            if (sum >= worst) return; // prune this assignment
+            assign[i] = original;
           }
-          if (sum < worst) worst = sum;
-          return;
         }
-        for (const card of options[i]) {
-          assignment[i] = card;
-          walk(i + 1);
-        }
-      };
-      walk(0);
-      if (Number.isFinite(worst)) return worst;
+        if (!improved) break;
+      }
     }
-
-    // Fallback: deterministic "play low" among the equal cards.
-    const fallback = new Map<string, number[]>();
-    belief.forEach((index, i) => {
-      const card = options[i][0] ?? null;
-      const k = card === null ? 'x' : String(card);
-      const list = fallback.get(k);
-      if (list) list.push(index);
-      else fallback.set(k, [index]);
-    });
-    let sum = 0;
-    for (const [k, indices] of fallback) {
-      const card = k === 'x' ? null : Number(k);
-      sum += this.search(indices, this.push(state, seat, card));
-    }
-    return sum;
+    return current;
   }
 
   private defenderOptions(index: number, state: LineState, seat: Seat): (Card | null)[] {

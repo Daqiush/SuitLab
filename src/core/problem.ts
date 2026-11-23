@@ -297,7 +297,10 @@ function toProblem(
 ): Problem | null {
   const line =
     precomputed ?? lineSolverFor(analysis.layouts, north, south, northEntries, openingLeader, target);
-  const successRate = line.probability();
+  // The headline rate is the best opening move, so it can never disagree with
+  // the "当前最优" figure the game shows on the first turn.
+  const moves = line.openingMoves();
+  const successRate = moves.length > 0 ? Math.max(...moves.map((move) => move.probability)) : 0;
   if (target <= 0 || successRate <= 0) return null;
   return {
     north,
