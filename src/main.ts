@@ -279,6 +279,10 @@ function deviationText(deviation: { rate: number; bestRate: number } | null): st
 function renderMessage(): void {
   if (!game) return;
   messageEl.className = 'message';
+  if (game.awaitingClear) {
+    messageEl.textContent = '';
+    return;
+  }
   if (game.status === 'success') {
     messageEl.classList.add('success');
     messageEl.innerHTML = '<span class="stamp">达标</span>';
@@ -648,6 +652,14 @@ $('toggle-best').addEventListener('click', () => {
   setStatVisibility({ ...statVisibility, best: !statVisibility.best });
 });
 $('report-close').addEventListener('click', () => reportEl.classList.add('hidden'));
+
+// A finished trick stays on the table; clicking anywhere collects it.
+document.addEventListener('click', (event) => {
+  if (!game || !game.awaitingClear || busy) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('button, a, input, form, pre, .modal')) return;
+  if (game.clearTrick()) render();
+});
 
 window.addEventListener('error', (event) => {
   fileReport('未捕获的运行时错误', event.error ?? event.message);

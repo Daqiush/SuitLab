@@ -59,6 +59,7 @@ export interface GameView {
   status: GameStatus;
   message: string;
   bestWinRate: number;
+  awaitingClear: boolean;
   /** Set when the player left the best line (rate vs best rate). */
   deviation: { rate: number; bestRate: number } | null;
 }
@@ -69,6 +70,17 @@ interface MoveContext {
   leader: Seat;
   entries: number;
   trick: (Card | null)[];
+}
+
+/** Small deterministic PRNG, used to shuffle tie branches reproducibly. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export class Game {
@@ -93,6 +105,9 @@ export class Game {
 
   /** First suboptimal card played: its rate versus the best rate. */
   deviation: { rate: number; bestRate: number } | null = null;
+
+  /** A finished trick stays on the table until the player clears it. */
+  awaitingClear = false;
 
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
@@ -132,6 +147,7 @@ export class Game {
     this.message = '';
     this.refutation = null;
     this.deviation = null;
+    this.awaitingClear = false;
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -166,13 +182,29 @@ export class Game {
   private pickTie<T>(options: T[]): T {
     if (options.length === 0) throw new Error('no tie options');
     const index = this.tieCursor++;
-    this.branchChoices[index] = options.length;
+    // Shuffle the equally-good branches deterministically per node, so that
+    // "下一分支" does not simply walk the cards in rank order.
+    const seed =
+      (this.problem.north * 2654435761 +
+        this.problem.south * 40503 +
+        index * 2246822519 +
+        this.tricksPlayed * 3266489917 +
+        this.leader * 668265263) >>>
+      0;
+    const rng = mulberry32(seed);
+    const shuffled = options.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    this.branchChoices[index] = shuffled.length;
     let choice = this.branchPlan[index];
-    if (choice === undefined || choice < 0 || choice >= options.length) {
-      choice = this.randomiseTies ? Math.floor(Math.random() * options.length) : 0;
+    if (choice === undefined || choice < 0 || choice >= shuffled.length) {
+      choice = this.randomiseTies ? Math.floor(Math.random() * shuffled.length) : 0;
     }
     this.branchPlan[index] = choice;
-    return options[choice];
+    return shuffled[choice];
   }
 
   get currentSeat(): Seat {
@@ -180,6 +212,7 @@ export class Game {
   }
 
   get northSouthToPlay(): boolean {
+    if (this.awaitingClear) return false;
     if (this.status !== 'playing' || !isNorthSouthSeat(this.currentSeat)) return false;
     const hand = this.currentSeat === NORTH ? this.north : this.south;
     return hand !== 0;
@@ -313,10 +346,11 @@ export class Game {
 
   advance(): void {
     while (this.status === 'playing') {
+      if (this.awaitingClear) break;
       if (this.trick.length === 4) {
         this.finishTrick();
+        if (this.awaitingClear) break; // wait for the player to collect the trick
         this.checkFinished();
-        if (this.trick.length === 4) break; // defensive: unresolved trick
         continue;
       }
 
@@ -369,6 +403,7 @@ export class Game {
       status: this.status,
       message: this.message,
       bestWinRate,
+      awaitingClear: this.awaitingClear,
       deviation: this.deviation,
     };
   }
@@ -588,6 +623,15 @@ export class Game {
     this.trick.push(card);
   }
 
+  /** Clear the finished trick and move on to the next one. */
+  clearTrick(): boolean {
+    if (!this.awaitingClear) return false;
+    this.awaitingClear = false;
+    this.trick = [];
+    this.advance();
+    return true;
+  }
+
   private finishTrick(): void {
     let winIndex = -1;
     let winCard = -1;
@@ -603,7 +647,19 @@ export class Game {
     if (isNorthSouthSeat(winner)) this.tricksNS++;
     this.tricksPlayed++;
     this.leader = winner;
-    this.trick = [];
+    // Keep the finished trick on the table; the deal only ends here when the
+    // suit is exhausted, otherwise the player collects it with a click.
+    if (this.north === 0 && this.south === 0) {
+      this.trick = [];
+      this.checkFinished();
+      return;
+    }
+    if (this.tricksNS >= this.problem.target) {
+      this.trick = [];
+      this.checkFinished();
+      return;
+    }
+    this.awaitingClear = true;
   }
 
   private checkFinished(): void {

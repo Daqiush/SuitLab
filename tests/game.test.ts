@@ -28,6 +28,7 @@ describe('game engine', () => {
       const best = options.filter((o) => o.optimal);
       const chosen = best[Math.floor(rng() * best.length)];
       game.play(chosen.fromNorth, chosen.card);
+      if (game.awaitingClear) game.clearTrick();
     }
 
     expect(game.status).toBe('success');
@@ -52,6 +53,7 @@ describe('game engine', () => {
         const next = game.options();
         if (next.length === 0) break;
         game.play(next[0].fromNorth, next[0].card);
+        if (game.awaitingClear) game.clearTrick();
       }
       expect(game.status).toBe('failed');
       refuted = true;
@@ -83,6 +85,7 @@ describe('game engine', () => {
     expect(game.currentSeat).toBe(2); // North still has to follow
     const follow = game.options()[0];
     game.play(follow.fromNorth, follow.card);
+    if (game.awaitingClear) game.clearTrick();
 
     expect(game.canLeadFromNorth).toBe(true);
     const before = game.northEntries;
@@ -110,6 +113,7 @@ describe('game engine', () => {
         const best = options.filter((o) => o.optimal);
         expect(best.length).toBeGreaterThan(0);
         game.play(best[0].fromNorth, best[0].card);
+        if (game.awaitingClear) game.clearTrick();
       }
       expect(game.status).toBe('success');
     }
