@@ -670,7 +670,24 @@ export class Game {
     const winner = ((this.leader + winIndex) % 4) as Seat;
     if (isNorthSouthSeat(winner)) this.tricksNS++;
     this.tricksPlayed++;
-    this.leader = winner;
+
+    // SuitPlay's lead model: North winning may lead on (or hand over to
+    // South); otherwise the lead returns to South, and a void South must buy
+    // one North entry — with none left the deal is lost.
+    if (winner === NORTH && this.north !== 0) {
+      this.leader = NORTH;
+    } else if (this.south === 0 && this.north !== 0) {
+      if (this.northEntries <= 0) {
+        this.trick = [];
+        this.status = 'failed';
+        this.message = '';
+        return;
+      }
+      this.northEntries -= 1;
+      this.leader = NORTH;
+    } else {
+      this.leader = SOUTH;
+    }
     // Keep the finished trick on the table; the deal only ends here when the
     // suit is exhausted, otherwise the player collects it with a click.
     if (this.north === 0 && this.south === 0) {

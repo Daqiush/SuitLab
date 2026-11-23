@@ -190,14 +190,18 @@ export class DoubleDummySolver {
 
     if (hands[NORTH] === 0 && hands[SOUTH] === 0) return nsTrick;
 
-    if (winner === SOUTH) {
-      let best = this.value(hands, SOUTH, [], entries);
-      if (entries > 0) best = Math.max(best, this.value(hands, NORTH, [], entries - 1));
-      return nsTrick + best;
+    // North won: North may lead on, or South may take over — both free.
+    if (winner === NORTH && hands[NORTH] !== 0) {
+      return nsTrick + this.value(hands, NORTH, [], entries);
     }
 
-    if (winner === NORTH) return nsTrick + this.value(hands, NORTH, [], entries);
-    return nsTrick + this.value(hands, winner, [], entries);
+    // Otherwise the lead returns to South; a void South must buy a North
+    // entry, and with none left every remaining trick is lost.
+    if (hands[SOUTH] === 0 && hands[NORTH] !== 0) {
+      if (entries <= 0) return nsTrick;
+      return nsTrick + this.value(hands, NORTH, [], entries - 1);
+    }
+    return nsTrick + this.value(hands, SOUTH, [], entries);
   }
 
   private key(
