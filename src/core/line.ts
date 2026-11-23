@@ -408,6 +408,11 @@ export class LineSolver {
     const winner = ((state.leader + winIndex) % 4) as Seat;
     const tricksNS = state.tricksNS + (isNorthSouthSeat(winner) ? 1 : 0);
 
+    // North won: North may lead on, or South may take over, both for free.
+    if (winner === NORTH && state.north !== 0) {
+      return { ...state, leader: NORTH, trick: [], tricksNS };
+    }
+
     // SuitPlay's entry model: defenders never lead next; the lead comes back
     // to South. A void South must buy one North entry, and with no entry left
     // the remaining tricks are simply lost.
