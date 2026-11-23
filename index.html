@@ -5,26 +5,45 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SuitLab · 单套做墩训练</title>
     <meta name="description" content="单花色、隐藏东西分布的概率打法训练器" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <main id="app">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark">♠</span>
-          <div>
+      <header class="masthead">
+        <div class="wordmark">
+          <span class="wordmark-spade" aria-hidden="true">♠</span>
+          <div class="wordmark-text">
             <h1>SuitLab</h1>
-            <p>单套做墩训练 · 东西分布未知</p>
+            <p>单花色做墩训练 · 东西分布未知</p>
           </div>
         </div>
-        <div class="stats" id="stats"></div>
+        <div class="masthead-meta">
+          <span class="meta-item">第 <b id="deal-no">—</b> 题</span>
+          <span class="meta-sep" aria-hidden="true">/</span>
+          <span class="meta-item" id="deal-kind">—</span>
+        </div>
       </header>
 
-      <section class="table" aria-label="牌桌">
-        <div class="seat north" id="north"></div>
-        <div class="seat west" id="west"></div>
+      <section class="stats" id="stats" aria-label="题目信息"></section>
+
+      <section class="board" aria-label="牌桌">
+        <div class="board-frame" aria-hidden="true"></div>
+        <div class="board-diamond" aria-hidden="true"></div>
+        <span class="compass compass-n" aria-hidden="true">N</span>
+        <span class="compass compass-e" aria-hidden="true">E</span>
+        <span class="compass compass-s" aria-hidden="true">S</span>
+        <span class="compass compass-w" aria-hidden="true">W</span>
+
+        <div class="seat seat-north" id="north"></div>
+        <div class="seat seat-west" id="west"></div>
+        <div class="seat seat-east" id="east"></div>
+        <div class="seat seat-south" id="south"></div>
         <div class="trick" id="trick"></div>
-        <div class="seat east" id="east"></div>
-        <div class="seat south" id="south"></div>
       </section>
 
       <footer class="controls">
@@ -38,8 +57,10 @@
     </main>
 
     <div id="busy" class="busy hidden" role="status" aria-live="polite">
-      <div class="spinner"></div>
-      <p>正在计算最佳打法…</p>
+      <div class="busy-card">
+        <span class="busy-rule" aria-hidden="true"></span>
+        <p>正在排版本期牌局…</p>
+      </div>
     </div>
 
     <div id="report" class="modal hidden" role="dialog" aria-modal="true">

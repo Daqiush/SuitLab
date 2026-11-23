@@ -24,12 +24,15 @@ const reportEl = $('report');
 const reportReasonEl = $('report-reason');
 const reportBodyEl = $('report-body');
 const reportDownloadEl = $<HTMLAnchorElement>('report-download');
+const dealNoEl = $('deal-no');
+const dealKindEl = $('deal-kind');
 
 let problem: Problem | null = null;
 let game: Game | null = null;
 let currentOptions: MoveOption[] = [];
 let showHint = false;
 let busy = false;
+let dealIndex = 0;
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -87,31 +90,49 @@ function renderHand(
   handDiv.className = 'hand';
 
   const cards = cardsOf(mask).sort((a, b) => b - a);
-  for (const card of cards) {
+  cards.forEach((card, index) => {
     const option = optionFor(seat === 'north', card);
     const classes: string[] = [];
     if (option) classes.push('legal');
     if (option?.entryLead) classes.push('entry-card');
     if (option && showHint && option.optimal) classes.push('hint');
 
-    handDiv.append(
-      makeButton(card, classes.join(' '), option ? () => void playCard(seat === 'north', card) : undefined),
+    const button = makeButton(
+      card,
+      classes.join(' '),
+      option ? () => void playCard(seat === 'north', card) : undefined,
     );
-  }
+    button.style.setProperty('--i', String(index));
+    handDiv.append(button);
+  });
   container.append(handDiv);
+
+  if (showHint) {
+    const optimal = currentOptions
+      .filter((o) => o.optimal && o.fromNorth === (seat === 'north'))
+      .sort((a, b) => b.card - a.card);
+    if (optimal.length > 0) {
+      const note = document.createElement('div');
+      note.className = 'hand-note';
+      note.textContent = optimal
+        .map((o) => `${labelOf(o.card)}${o.entryLead ? '（北领出）' : ''}`)
+        .join(' ');
+      container.append(note);
+    }
+  }
 }
 
 function renderDefender(seat: 'west' | 'east', playedMask: number, container: HTMLElement): void {
   const title = seat === 'west' ? '西 · West' : '东 · East';
-  container.replaceChildren(seatLabel(title, '分布未知'));
+  container.replaceChildren(seatLabel(title));
 
-  const log = document.createElement('div');
-  log.className = 'play-log';
   const played = cardsOf(playedMask).sort((a, b) => b - a);
-  for (const card of played) log.append(makeStaticCard(card, 'played mini'));
-  container.append(log);
-
-  if (played.length === 0) {
+  if (played.length > 0) {
+    const log = document.createElement('div');
+    log.className = 'play-log';
+    for (const card of played) log.append(makeStaticCard(card, 'played mini'));
+    container.append(log);
+  } else {
     const note = document.createElement('span');
     note.className = 'hidden-note';
     note.textContent = '牌面隐藏';
@@ -174,20 +195,35 @@ function renderStats(): void {
     ? `${Math.round(view.bestWinRate * 100)}%`
     : '—';
 
-  const chips = [
-    `目标 <strong>≥ ${view.target}</strong> 墩 · ${kind}`,
-    `已得 <strong>${view.tricksNS}</strong> / ${problem.roundLimit} 墩`,
-    `题目成功率 <strong>${Math.round(problem.successRate * 100)}%</strong>`,
-    `当前最优 <strong>${currentBest}</strong>`,
-    `北进手 <strong>${view.northEntries}</strong>`,
-    `可能分布 <strong>${view.possibleLayouts}</strong>/${problem.layoutCount}`,
-  ].map((text, index) => {
-    const span = document.createElement('span');
-    span.className = `chip${index === 0 ? ' accent' : ''}`;
-    span.innerHTML = text;
-    return span;
-  });
-  statsEl.replaceChildren(...chips);
+  const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
+    { key: '目标', value: `≥ ${view.target}`, unit: `墩 · ${kind}`, accent: true },
+    { key: '已得', value: `${view.tricksNS}`, unit: `/ ${problem.roundLimit} 墩`, done: view.tricksNS > 0 },
+    { key: '题目成功率', value: `${Math.round(problem.successRate * 100)}%` },
+    { key: '当前最优', value: currentBest },
+    { key: '北家进手', value: `${view.northEntries}` },
+    { key: '可能分布', value: `${view.possibleLayouts}`, unit: `/ ${problem.layoutCount}` },
+  ];
+
+  statsEl.replaceChildren(
+    ...stats.map((item) => {
+      const div = document.createElement('div');
+      div.className = `stat${item.accent ? ' accent' : ''}${item.done ? ' done' : ''}`;
+      const k = document.createElement('span');
+      k.className = 'k';
+      k.textContent = item.key;
+      const v = document.createElement('span');
+      v.className = 'v';
+      v.textContent = item.value;
+      if (item.unit) {
+        const u = document.createElement('span');
+        u.className = 'u';
+        u.textContent = item.unit;
+        v.append(u);
+      }
+      div.append(k, v);
+      return div;
+    }),
+  );
 }
 
 function renderMessage(): void {
@@ -195,7 +231,7 @@ function renderMessage(): void {
   messageEl.className = 'message';
   if (game.status === 'success') {
     messageEl.classList.add('success');
-    messageEl.textContent = game.message || '成功！';
+    messageEl.innerHTML = `<span class="stamp">达标</span>${game.message || '目标达成。'}`;
     return;
   }
   if (game.status === 'failed') {
@@ -208,7 +244,7 @@ function renderMessage(): void {
           .map((o) => `${o.fromNorth ? '北' : '南'}${labelOf(o.card)}`)
           .join(' / ')}（成功率 ${Math.round(optimal[0].winRate * 100)}%）。`
       : '';
-    messageEl.textContent = game.message + hint;
+    messageEl.innerHTML = `<span class="stamp">未完成</span>${game.message}${hint}`;
     return;
   }
 
@@ -223,6 +259,13 @@ function renderMessage(): void {
   }
 }
 
+function renderMasthead(): void {
+  if (!problem) return;
+  const kind = problem.targetKind === 'safe' ? '确保' : '冲击';
+  dealNoEl.textContent = String(dealIndex).padStart(3, '0');
+  dealKindEl.textContent = `${kind} ${problem.target} 墩 · 首攻 ${Math.round(problem.successRate * 100)}%`;
+}
+
 function render(): void {
   if (!problem || !game) return;
 
@@ -234,6 +277,7 @@ function render(): void {
   }
 
   renderStats();
+  renderMasthead();
   renderHand('north', game.north, northEl, game.leader === NORTH && game.trick.length === 0 ? '领出' : '');
   renderHand('south', game.south, southEl, game.leader === SOUTH && game.trick.length === 0 ? '领出' : '');
   renderDefender('west', game.westPlayed, westEl);
@@ -287,6 +331,7 @@ async function newProblem(): Promise<void> {
     const result = generateProblem();
     problem = result;
     game = new Game(result);
+    dealIndex += 1;
     setHint(false);
   } catch (error) {
     fileReport('生成题目失败', error);
