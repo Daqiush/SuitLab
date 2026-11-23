@@ -16,6 +16,24 @@ import { DoubleDummySolver, Hands, NORTH, SOUTH, Seat, solveTricks } from './dd'
 import { LineSolver, layoutWeights } from './line';
 
 /** Honest probability that the best line takes `target` tricks. */
+function lineSolverFor(
+  layouts: readonly Hands[],
+  north: number,
+  south: number,
+  northEntries: number,
+  openingLeader: Seat,
+  target: number,
+): LineSolver {
+  return new LineSolver(
+    layouts,
+    layoutWeights(north, south, layouts),
+    target,
+    northEntries,
+    'low',
+    openingLeader,
+  );
+}
+
 function lineRate(
   layouts: readonly Hands[],
   north: number,
@@ -24,14 +42,7 @@ function lineRate(
   openingLeader: Seat,
   target: number,
 ): number {
-  return new LineSolver(
-    layouts,
-    layoutWeights(north, south, layouts),
-    target,
-    northEntries,
-    'low',
-    openingLeader,
-  ).probability();
+  return lineSolverFor(layouts, north, south, northEntries, openingLeader, target).probability();
 }
 
 export type TargetKind = 'push' | 'safe';
@@ -51,6 +62,8 @@ export interface Problem {
   /** East/West layouts, in the order used by `ddValues`. */
   layouts: Hands[];
   ddValues: number[];
+  /** Pre-warmed honest line solver, shared with the game (see `line`). */
+  line?: LineSolver;
 }
 
 export type Rng = () => number;
@@ -280,8 +293,11 @@ function toProblem(
   openingLeader: Seat,
   analysis: Analysis,
   target: number,
-  successRate: number,
+  precomputed?: LineSolver,
 ): Problem | null {
+  const line =
+    precomputed ?? lineSolverFor(analysis.layouts, north, south, northEntries, openingLeader, target);
+  const successRate = line.probability();
   if (target <= 0 || successRate <= 0) return null;
   return {
     north,
@@ -295,6 +311,7 @@ function toProblem(
     layoutCount: analysis.layouts.length,
     layouts: analysis.layouts,
     ddValues: analysis.dd,
+    line,
   };
 }
 
@@ -317,17 +334,16 @@ export function problemFromHands(
   if (wantedTarget !== undefined) {
     // An explicit goal is honoured as typed: no triviality filter.
     const target = Math.max(1, Math.min(analysis.roundLimit, Math.trunc(wantedTarget)));
-    const rate = lineRate(analysis.layouts, north, south, northEntries, leader, target);
-    return toProblem(north, south, northEntries, leader, analysis, target, rate);
+    return toProblem(north, south, northEntries, leader, analysis, target);
   }
 
   const top = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
   if (top === 0) return null;
   for (let target = top; target >= 2; target--) {
     if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) continue;
-    const rate = lineRate(analysis.layouts, north, south, northEntries, leader, target);
-    if (rate >= MIN_TOP_RATE) {
-      return toProblem(north, south, northEntries, leader, analysis, target, rate);
+    const line = lineSolverFor(analysis.layouts, north, south, northEntries, leader, target);
+    if (line.probability() >= MIN_TOP_RATE) {
+      return toProblem(north, south, northEntries, leader, analysis, target, line);
     }
   }
   return null;
@@ -375,9 +391,9 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
   const start = rng() < 0.3 && safeTarget >= 2 ? Math.max(safeTarget, topTarget) : topTarget;
   for (let target = start; target >= 2; target--) {
     if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) continue;
-    const rate = lineRate(analysis.layouts, north, south, northEntries, openingLeader, target);
-    if (rate >= MIN_TOP_RATE) {
-      return toProblem(north, south, northEntries, openingLeader, analysis, target, rate);
+    const line = lineSolverFor(analysis.layouts, north, south, northEntries, openingLeader, target);
+    if (line.probability() >= MIN_TOP_RATE) {
+      return toProblem(north, south, northEntries, openingLeader, analysis, target, line);
     }
   }
   return null;

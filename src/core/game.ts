@@ -455,14 +455,16 @@ export class Game {
 
   private get line(): LineSolver {
     if (!this.lineSolver) {
-      this.lineSolver = new LineSolver(
-        this.problem.layouts,
-        layoutWeights(this.problem.north, this.problem.south, this.problem.layouts),
-        this.problem.target,
-        this.problem.northEntries,
-        'low',
-        this.problem.openingLeader,
-      );
+      this.lineSolver =
+        this.problem.line ??
+        new LineSolver(
+          this.problem.layouts,
+          layoutWeights(this.problem.north, this.problem.south, this.problem.layouts),
+          this.problem.target,
+          this.problem.northEntries,
+          'low',
+          this.problem.openingLeader,
+        );
     }
     return this.lineSolver;
   }
