@@ -24,8 +24,13 @@ const reportEl = $('report');
 const reportReasonEl = $('report-reason');
 const reportBodyEl = $('report-body');
 const reportDownloadEl = $<HTMLAnchorElement>('report-download');
+const branchEl = $<HTMLButtonElement>('branch');
 const dealNoEl = $('deal-no');
 const dealKindEl = $('deal-kind');
+const dealFormEl = $<HTMLFormElement>('deal-form');
+const inputNorthEl = $<HTMLInputElement>('input-north');
+const inputSouthEl = $<HTMLInputElement>('input-south');
+const inputEntriesEl = $<HTMLInputElement>('input-entries');
 
 let problem: Problem | null = null;
 let game: Game | null = null;
@@ -33,6 +38,10 @@ let currentOptions: MoveOption[] = [];
 let showHint = false;
 let busy = false;
 let dealIndex = 0;
+/** Animate the hands only right after a fresh deal, never on every render. */
+let dealAnimating = false;
+/** Cards already in the trick at the previous render, so only new ones animate. */
+let prevTrickSlots = new Map<number, Card | null>();
 
 /** Which of the two spoiler statistics the player wants to see. */
 interface StatVisibility {
@@ -105,7 +114,7 @@ function renderHand(seat: 'north' | 'south', mask: number, container: HTMLElemen
   container.replaceChildren(seatLabel(seatId));
 
   const handDiv = document.createElement('div');
-  handDiv.className = 'hand';
+  handDiv.className = dealAnimating ? 'hand dealt' : 'hand';
 
   const cards = cardsOf(mask).sort((a, b) => b - a);
   cards.forEach((card, index) => {
@@ -172,6 +181,7 @@ function renderTrick(): void {
       hint.innerHTML = '<span>东西出牌中…</span>';
     }
     trickEl.append(hint);
+    prevTrickSlots = new Map();
     return;
   }
 
@@ -187,24 +197,29 @@ function renderTrick(): void {
     { seat: EAST, name: 'east' },
   ];
 
+  const nextSlots = new Map<number, Card | null>();
   for (const { seat, name } of order) {
     const slot = document.createElement('div');
     slot.className = `trick-slot ${name}`;
     if (!bySeat.has(seat)) {
       slot.classList.add('empty');
     } else {
-      const card = bySeat.get(seat);
+      const card = bySeat.get(seat) ?? null;
+      nextSlots.set(seat, card);
+      const isNew = !prevTrickSlots.has(seat) || prevTrickSlots.get(seat) !== card;
       if (card == null) {
         const discard = document.createElement('div');
-        discard.className = 'void-marker';
-        discard.textContent = '垫';
+        discard.className = isNew ? 'void-marker just-played' : 'void-marker';
+        discard.textContent = 'PASS';
+        discard.title = '缺门垫牌';
         slot.append(discard);
       } else {
-        slot.append(makeStaticCard(card, 'played'));
+        slot.append(makeStaticCard(card, isNew ? 'played just-played' : 'played'));
       }
     }
     trickEl.append(slot);
   }
+  prevTrickSlots = nextSlots;
 }
 
 function renderStats(): void {
@@ -293,7 +308,8 @@ function renderMasthead(): void {
   dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
-function render(): void {  if (!problem || !game) return;
+function render(): void {
+  if (!problem || !game) return;
 
   currentOptions = game.status === 'playing' ? game.options() : [];
 
@@ -310,6 +326,11 @@ function render(): void {  if (!problem || !game) return;
   renderDefender('east', game.eastPlayed, eastEl);
   renderTrick();
   renderMessage();
+  branchEl.classList.toggle(
+    'hidden',
+    !(game.status !== 'playing' && game.hasMoreBranches()),
+  );
+  dealAnimating = false;
 }
 
 async function playCard(fromNorth: boolean, card: Card): Promise<void> {
@@ -389,6 +410,74 @@ function problemFromQuery(): { problem: Problem | null; requested: boolean } {
 
 const queryDeal = problemFromQuery();
 
+function syncDealInputs(): void {
+  if (!problem) return;
+  inputNorthEl.value = handText(problem.north);
+  inputSouthEl.value = handText(problem.south);
+  inputEntriesEl.value = String(problem.northEntries);
+}
+
+function syncUrl(fixed: boolean): void {
+  const url = new URL(window.location.href);
+  if (fixed && problem) {
+    url.searchParams.set('n', handText(problem.north));
+    url.searchParams.set('s', handText(problem.south));
+    url.searchParams.set('entries', String(problem.northEntries));
+  } else {
+    url.search = '';
+  }
+  history.replaceState(null, '', url);
+}
+
+function resetTrickAnimation(): void {
+  prevTrickSlots = new Map();
+}
+
+/** Build a problem from the cards typed in the setup row. */
+async function applyFixedDeal(): Promise<void> {
+  if (busy) return;
+  const northText = inputNorthEl.value.trim();
+  const southText = inputSouthEl.value.trim();
+
+  busy = true;
+  busyEl.classList.remove('hidden');
+  await nextFrame();
+
+  try {
+    if (!northText && !southText) {
+      messageEl.textContent = '请先填写南北两家的牌，例如 北 AKJT7 / 南 9632。';
+      return;
+    }
+    const north = hand(northText);
+    const south = hand(southText);
+    if ((north & south) !== 0) {
+      messageEl.textContent = '南北两家不能有同一张牌。';
+      return;
+    }
+    const entriesRaw = Number(inputEntriesEl.value);
+    const entries = Number.isFinite(entriesRaw) ? Math.max(0, Math.min(4, Math.trunc(entriesRaw))) : 1;
+    const built = problemFromHands(north, south, entries);
+    if (!built) {
+      messageEl.textContent = '这个牌型太普通（会退化成必然打成或必失），换一组试试。';
+      return;
+    }
+    problem = built;
+    game = new Game(built);
+    dealIndex += 1;
+    setHint(false);
+    dealAnimating = true;
+    resetTrickAnimation();
+    syncDealInputs();
+    syncUrl(true);
+    render();
+  } catch {
+    messageEl.textContent = '牌面格式不对：只用 2-9 / T / J / Q / K / A，例如 AKJT7。';
+  } finally {
+    busy = false;
+    busyEl.classList.add('hidden');
+  }
+}
+
 async function newProblem(): Promise<void> {
   if (busy) return;
   busy = true;
@@ -402,6 +491,10 @@ async function newProblem(): Promise<void> {
     game = new Game(result);
     dealIndex += 1;
     setHint(false);
+    dealAnimating = true;
+    resetTrickAnimation();
+    syncDealInputs();
+    syncUrl(queryDeal.problem != null);
     if (queryDeal.requested && !queryDeal.problem) {
       messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
     }
@@ -429,6 +522,8 @@ function retryProblem(): void {
   requestAnimationFrame(() => {
     game = new Game(current);
     setHint(false);
+    dealAnimating = true;
+    resetTrickAnimation();
     busy = false;
     busyEl.classList.add('hidden');
     render();
@@ -490,6 +585,21 @@ function fileReport(reason: string, error?: unknown, elapsedMs?: number): void {
 
 $('new').addEventListener('click', () => void newProblem());
 $('retry').addEventListener('click', retryProblem);
+$('branch').addEventListener('click', () => {
+  if (!game) return;
+  if (game.nextBranch()) {
+    setHint(false);
+    dealAnimating = true;
+    resetTrickAnimation();
+    render();
+  } else {
+    messageEl.textContent = '没有更多分支了。';
+  }
+});
+dealFormEl.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void applyFixedDeal();
+});
 $('hint').addEventListener('click', () => {
   setHint(!showHint);
   render();

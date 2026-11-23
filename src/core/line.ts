@@ -1,0 +1,358 @@
+/**
+ * Honest "line" solver: the SuitPlay model.
+ *
+ * North/South must commit to a policy *without* seeing the East/West cards;
+ * they only know their own holding and the cards that have already been
+ * played. East/West, on the other hand, defend with full knowledge of the
+ * layout (double-dummy optimal).
+ *
+ * The value computed here is the probability that the best such policy takes
+ * at least `target` tricks. Layouts are weighted by their true a-priori
+ * probability (vacant places), not uniformly.
+ */
+
+import { Card, cardsOf, countOf } from './cards';
+import {
+  DoubleDummySolver,
+  EAST,
+  Hands,
+  NORTH,
+  SOUTH,
+  Seat,
+  WEST,
+  isNorthSouthSeat,
+} from './dd';
+
+export interface LineState {
+  south: number;
+  north: number;
+  westPlayed: number;
+  eastPlayed: number;
+  leader: Seat;
+  trick: (Card | null)[];
+  entries: number;
+  tricksNS: number;
+}
+
+export interface LineMoveValue {
+  card: Card;
+  fromNorth: boolean;
+  entryLead: boolean;
+  /** Probability that this move still reaches the target with best play. */
+  probability: number;
+}
+
+export type TieBreak = 'low' | 'adversarial';
+
+const COMB: number[][] = (() => {
+  const table: number[][] = [];
+  for (let n = 0; n <= 26; n++) {
+    table[n] = [1];
+    for (let k = 1; k <= n; k++) {
+      table[n][k] = (table[n - 1]?.[k - 1] ?? 0) + (table[n - 1]?.[k] ?? 0);
+    }
+  }
+  return table;
+})();
+
+function choose(n: number, k: number): number {
+  if (k < 0 || k > n) return 0;
+  return COMB[n]?.[k] ?? 0;
+}
+
+/**
+ * A-priori probability of each layout: a specific division where West holds
+ * `j` of the missing suit cards has C(26 - missing, 13 - j) completions, out
+ * of C(26, 13) possible East/West deals.
+ */
+export function layoutWeights(
+  north: number,
+  south: number,
+  layouts: readonly Hands[],
+): number[] {
+  const missing = 13 - countOf(north) - countOf(south);
+  const other = 26 - missing;
+  return layouts.map((hands) => choose(other, 13 - countOf(hands[WEST])));
+}
+
+export function totalLayoutWeight(weights: readonly number[]): number {
+  return weights.reduce((a, b) => a + b, 0);
+}
+
+export class LineSolver {
+  private readonly solver = new DoubleDummySolver();
+  private readonly memo = new Map<string, number>();
+  private readonly weights: number[];
+  private readonly total: number;
+
+  constructor(
+    private readonly layouts: readonly Hands[],
+    weights: readonly number[],
+    private readonly target: number,
+    private readonly northEntries = 1,
+    private readonly tieBreak: TieBreak = 'low',
+    private readonly openingLeader: Seat = SOUTH,
+  ) {
+    this.weights = [...weights];
+    this.total = totalLayoutWeight(this.weights);
+  }
+
+  static fromHands(
+    north: number,
+    south: number,
+    layouts: readonly Hands[],
+    northEntries: number,
+    target: number,
+    tieBreak: TieBreak = 'low',
+    openingLeader: Seat = SOUTH,
+  ): LineSolver {
+    return new LineSolver(
+      layouts,
+      layoutWeights(north, south, layouts),
+      target,
+      northEntries,
+      tieBreak,
+      openingLeader,
+    );
+  }
+
+  probability(): number {
+    if (this.total === 0) return 0;
+    const belief = this.layouts.map((_, i) => i);
+    const value = this.search(belief, this.initialState());
+    return value / this.total;
+  }
+
+  /** Probability of each legal opening lead (for the opening leader's side). */
+  openingMoves(): LineMoveValue[] {
+    const belief = this.layouts.map((_, i) => i);
+    const state = this.initialState();
+    const moves: LineMoveValue[] = [];
+    const seat = this.openingLeader;
+    const hand = seat === NORTH ? state.north : state.south;
+    if (!isNorthSouthSeat(seat)) return moves;
+    for (const card of cardsOf(hand)) {
+      const value = this.search(belief, this.push(state, seat, card));
+      moves.push({
+        card,
+        fromNorth: seat === NORTH,
+        entryLead: false,
+        probability: value / this.total,
+      });
+    }
+    return moves;
+  }
+
+  private initialState(): LineState {
+    return {
+      south: this.layouts[0][SOUTH],
+      north: this.layouts[0][NORTH],
+      westPlayed: 0,
+      eastPlayed: 0,
+      leader: this.openingLeader,
+      trick: [],
+      entries: this.northEntries,
+      tricksNS: 0,
+    };
+  }
+
+  private weightOf(belief: readonly number[]): number {
+    let sum = 0;
+    for (const index of belief) sum += this.weights[index];
+    return sum;
+  }
+
+  private search(belief: number[], state: LineState): number {
+    if (state.tricksNS >= this.target) return this.weightOf(belief);
+
+    if (state.trick.length === 4) {
+      return this.search(belief, this.finishTrick(state));
+    }
+    if (state.trick.length === 0 && state.south === 0 && state.north === 0) return 0;
+
+    const normalised = this.normaliseLead(state);
+    const key = this.key(belief, normalised);
+    const cached = this.memo.get(key);
+    if (cached !== undefined) return cached;
+
+    const seat = ((normalised.leader + normalised.trick.length) % 4) as Seat;
+    let result: number;
+
+    if (isNorthSouthSeat(seat)) {
+      result = this.northSouthValue(belief, normalised, seat);
+    } else {
+      result = this.defenderValue(belief, normalised, seat);
+    }
+
+    if (this.memo.size > 400_000) this.memo.clear();
+    this.memo.set(key, result);
+    return result;
+  }
+
+  private northSouthValue(belief: number[], state: LineState, seat: Seat): number {
+    const hand = seat === NORTH ? state.north : state.south;
+    if (hand === 0) return this.search(belief, this.push(state, seat, null));
+
+    let best = 0;
+    for (const card of cardsOf(hand)) {
+      best = Math.max(best, this.search(belief, this.push(state, seat, card)));
+    }
+
+    // At the start of a trick South won, North may be asked to lead for the
+    // price of one entry.
+    if (state.trick.length === 0 && state.leader === SOUTH && state.entries > 0 && state.north !== 0) {
+      for (const card of cardsOf(state.north)) {
+        best = Math.max(best, this.search(belief, this.entryLead(state, card)));
+      }
+    }
+    return best;
+  }
+
+  private defenderValue(belief: number[], state: LineState, seat: Seat): number {
+    const options = belief.map((index) => this.defenderOptions(index, state, seat));
+
+    // Adversarial tie-breaking: the defender picks, among the double-dummy
+    // optimal cards of a layout, whichever hurts the declarer most.
+    const counts = options.map((list) => Math.max(1, list.length));
+    const combinations = counts.reduce((a, b) => a * b, 1);
+    const enumerate = this.tieBreak === 'adversarial' && combinations <= 64;
+
+    if (!enumerate) {
+      const groups = new Map<string, number[]>();
+      belief.forEach((index, i) => {
+        const card = options[i][0] ?? null;
+        const k = card === null ? 'x' : String(card);
+        const list = groups.get(k);
+        if (list) list.push(index);
+        else groups.set(k, [index]);
+      });
+      let sum = 0;
+      for (const [k, indices] of groups) {
+        const card = k === 'x' ? null : Number(k);
+        sum += this.search(indices, this.push(state, seat, card));
+      }
+      return sum;
+    }
+
+    let worst = Infinity;
+    const assignment: (Card | null)[] = new Array(belief.length).fill(null);
+    const walk = (i: number): void => {
+      if (i === belief.length) {
+        const groups = new Map<string, number[]>();
+        assignment.forEach((card, j) => {
+          const k = card === null ? 'x' : String(card);
+          const list = groups.get(k);
+          if (list) list.push(belief[j]);
+          else groups.set(k, [belief[j]]);
+        });
+        let sum = 0;
+        for (const [k, indices] of groups) {
+          const card = k === 'x' ? null : Number(k);
+          sum += this.search(indices, this.push(state, seat, card));
+        }
+        if (sum < worst) worst = sum;
+        return;
+      }
+      for (const card of options[i]) {
+        assignment[i] = card;
+        walk(i + 1);
+      }
+    };
+    walk(0);
+    return worst;
+  }
+
+  private defenderOptions(index: number, state: LineState, seat: Seat): (Card | null)[] {
+    const hands = this.handsFor(index, state);
+    const remaining = hands[seat];
+    if (remaining === 0) return [null];
+
+    const values = this.solver.values({
+      hands,
+      leader: state.leader,
+      trick: state.trick,
+      northEntries: state.entries,
+    });
+
+    let best = Infinity;
+    const options: Card[] = [];
+    for (const [card, value] of values) {
+      if (value < best) {
+        best = value;
+        options.length = 0;
+        options.push(card);
+      } else if (value === best) {
+        options.push(card);
+      }
+    }
+    options.sort((a, b) => a - b);
+    return options;
+  }
+
+  private handsFor(index: number, state: LineState): Hands {
+    const layout = this.layouts[index];
+    return [
+      state.south,
+      layout[WEST] & ~state.westPlayed,
+      state.north,
+      layout[EAST] & ~state.eastPlayed,
+    ];
+  }
+
+  private normaliseLead(state: LineState): LineState {
+    if (state.trick.length !== 0) return state;
+    if (state.leader !== NORTH && state.leader !== SOUTH) return state;
+    const hand = state.leader === NORTH ? state.north : state.south;
+    if (hand !== 0) return state;
+    return { ...state, leader: state.leader === NORTH ? SOUTH : NORTH };
+  }
+
+  private push(state: LineState, seat: Seat, card: Card | null): LineState {
+    const next: LineState = {
+      ...state,
+      trick: [...state.trick, card],
+    };
+    if (card === null) return next;
+    if (seat === NORTH) next.north &= ~(1 << card);
+    else if (seat === SOUTH) next.south &= ~(1 << card);
+    else if (seat === WEST) next.westPlayed |= 1 << card;
+    else next.eastPlayed |= 1 << card;
+    return next;
+  }
+
+  private entryLead(state: LineState, card: Card): LineState {
+    const next = this.push({ ...state, leader: NORTH, entries: state.entries - 1 }, NORTH, card);
+    return next;
+  }
+
+  private finishTrick(state: LineState): LineState {
+    let winIndex = -1;
+    let winCard = -1;
+    for (let i = 0; i < 4; i++) {
+      const card = state.trick[i];
+      if (card != null && card > winCard) {
+        winCard = card;
+        winIndex = i;
+      }
+    }
+    if (winIndex < 0) return { ...state, trick: [] };
+    const winner = ((state.leader + winIndex) % 4) as Seat;
+    return {
+      ...state,
+      leader: winner,
+      trick: [],
+      tricksNS: state.tricksNS + (isNorthSouthSeat(winner) ? 1 : 0),
+    };
+  }
+
+  private key(belief: readonly number[], state: LineState): string {
+    let signature = '';
+    for (let i = 0; i < belief.length; i += 8) {
+      let word = 0;
+      for (let j = 0; j < 8 && i + j < belief.length; j++) word = word * 131 + belief[i + j] + 1;
+      signature += `${word.toString(36)}.`;
+    }
+    const trick = state.trick.map((c) => (c == null ? 'x' : c.toString(36))).join('');
+    return `${signature}|${state.south},${state.north},${state.westPlayed},${state.eastPlayed}|${state.leader}|${trick}|${state.entries}|${state.tricksNS}`;
+  }
+}

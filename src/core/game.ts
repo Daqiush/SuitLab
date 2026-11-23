@@ -86,12 +86,83 @@ export class Game {
   /** Layout pinned by the engine after a suboptimal North/South card. */
   refutation: number | null = null;
 
+  /**
+   * Tie-branch bookkeeping. Whenever the defence (or the resulting
+   * distribution) has several equally good choices, one is picked at random
+   * and remembered here, so the player can walk the other branches later.
+   */
+  branchPlan: number[] = [];
+  branchChoices: number[] = [];
+  private tieCursor = 0;
+  private randomiseTies = true;
+
+  /** Tests flip this off to make tie-breaking deterministic. */
+  static randomiseTiesByDefault = true;
+
   constructor(problem: Problem) {
     this.problem = problem;
     this.north = problem.north;
     this.south = problem.south;
     this.northEntries = problem.northEntries;
     this.possible = problem.layouts.map((_, i) => i);
+  }
+
+  /** Restart the deal, replaying the same tie choices given by `plan`. */
+  restart(plan: number[] = []): void {
+    this.north = this.problem.north;
+    this.south = this.problem.south;
+    this.eastPlayed = 0;
+    this.westPlayed = 0;
+    this.leader = SOUTH;
+    this.trick = [];
+    this.tricksNS = 0;
+    this.tricksPlayed = 0;
+    this.northEntries = this.problem.northEntries;
+    this.possible = this.problem.layouts.map((_, i) => i);
+    this.status = 'playing';
+    this.message = '';
+    this.refutation = null;
+    this.branchPlan = [...plan];
+    this.branchChoices = [];
+    this.tieCursor = 0;
+    this.randomiseTies = plan.length === 0 && Game.randomiseTiesByDefault;
+  }
+
+  /** True when some recorded tie still has an unvisited alternative. */
+  hasMoreBranches(): boolean {
+    return this.branchPlan.some(
+      (choice, index) => choice + 1 < (this.branchChoices[index] ?? 1),
+    );
+  }
+
+  /**
+   * Replay the deal taking the next alternative at the last tie that still
+   * has one (odometer order). Returns false when every branch was visited.
+   */
+  nextBranch(): boolean {
+    for (let index = this.branchPlan.length - 1; index >= 0; index--) {
+      const total = this.branchChoices[index] ?? 1;
+      const choice = this.branchPlan[index] ?? 0;
+      if (choice + 1 < total) {
+        const plan = this.branchPlan.slice(0, index + 1);
+        plan[index] = choice + 1;
+        this.restart(plan);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private pickTie<T>(options: T[]): T {
+    if (options.length === 0) throw new Error('no tie options');
+    const index = this.tieCursor++;
+    this.branchChoices[index] = options.length;
+    let choice = this.branchPlan[index];
+    if (choice === undefined || choice < 0 || choice >= options.length) {
+      choice = this.randomiseTies ? Math.floor(Math.random() * options.length) : 0;
+    }
+    this.branchPlan[index] = choice;
+    return options[choice];
   }
 
   get currentSeat(): Seat {
@@ -346,10 +417,7 @@ export class Game {
     const actions: (Card | null)[] = [...cards];
     if (hasVoid) actions.push(null);
 
-    let bestAction: Card | null = null;
-    let bestRate = 2;
-    let bestCount = -1;
-    let found = false;
+    const candidates: { card: Card | null; rate: number }[] = [];
     for (const action of actions) {
       let total = 0;
       let wins = 0;
@@ -364,17 +432,17 @@ export class Game {
         if (this.defenceKeepsTarget(layoutIndex, seat, action)) wins++;
       }
       if (total === 0) continue;
-      found = true;
-      const rate = wins / total;
-      if (rate < bestRate || (rate === bestRate && total > bestCount)) {
-        bestRate = rate;
-        bestAction = action;
-        bestCount = total;
-      }
+      candidates.push({ card: action, rate: wins / total });
     }
 
-    if (!found) return { seat, card: null };
-    return { seat, card: bestAction };
+    if (candidates.length === 0) return { seat, card: null };
+
+    const bestRate = Math.min(...candidates.map((candidate) => candidate.rate));
+    const tied = candidates
+      .filter((candidate) => candidate.rate === bestRate)
+      .sort((a, b) => (a.card ?? -1) - (b.card ?? -1));
+
+    return { seat, card: this.pickTie(tied).card };
   }
 
   private defenderRemaining(layoutIndex: number, seat: Seat): number {
@@ -406,15 +474,20 @@ export class Game {
       trick: this.trick,
       northEntries: this.northEntries,
     });
-    let bestCard: Card | null = null;
     let bestValue = Infinity;
+    const best: Card[] = [];
     for (const [card, value] of values) {
       if (value < bestValue) {
         bestValue = value;
-        bestCard = card;
+        best.length = 0;
+        best.push(card);
+      } else if (value === bestValue) {
+        best.push(card);
       }
     }
-    return bestCard;
+    if (best.length === 0) return null;
+    best.sort((a, b) => a - b);
+    return this.pickTie(best);
   }
 
   private applyDefenceAction(action: { seat: Seat; card: Card | null }): void {

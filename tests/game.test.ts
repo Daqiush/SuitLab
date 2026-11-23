@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
 import { Game } from '../src/core/game';
 import { Problem, generateProblem, opponentLayouts } from '../src/core/problem';
+
+beforeAll(() => {
+  // Keep tie-branching deterministic inside tests.
+  Game.randomiseTiesByDefault = false;
+});
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
