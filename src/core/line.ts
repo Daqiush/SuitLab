@@ -12,6 +12,7 @@
  */
 
 import { Card, cardsOf, countOf } from './cards';
+import { nextLead, resolveTrick } from './rules';
 import {
   DoubleDummySolver,
   EAST,
@@ -437,40 +438,20 @@ export class LineSolver {
   }
 
   private finishTrick(state: LineState): LineState {
-    let winIndex = -1;
-    let winCard = -1;
-    for (let i = 0; i < 4; i++) {
-      const card = state.trick[i];
-      if (card != null && card > winCard) {
-        winCard = card;
-        winIndex = i;
-      }
-    }
-    if (winIndex < 0) return { ...state, trick: [] };
-    const winner = ((state.leader + winIndex) % 4) as Seat;
-    const tricksNS = state.tricksNS + (isNorthSouthSeat(winner) ? 1 : 0);
+    const resolved = resolveTrick(state.leader, state.trick);
+    if (!resolved) return { ...state, trick: [] };
+    const { winner, nsTrick } = resolved;
+    const tricksNS = state.tricksNS + nsTrick;
 
-    // North won: North may lead on, or South may take over, both for free.
-    if (winner === NORTH && state.north !== 0) {
-      return { ...state, leader: NORTH, trick: [], tricksNS };
-    }
-
-    // SuitPlay's entry model: defenders never lead next; the lead comes back
-    // to South. A void South must buy one North entry, and with no entry left
-    // the remaining tricks are simply lost.
-    if (state.south === 0 && state.north !== 0) {
-      if (state.entries <= 0) {
-        return { ...state, leader: NORTH, trick: [], tricksNS, stuck: true };
-      }
-      return {
-        ...state,
-        leader: NORTH,
-        trick: [],
-        entries: state.entries - 1,
-        tricksNS,
-      };
-    }
-    return { ...state, leader: SOUTH, trick: [], tricksNS };
+    const next = nextLead(winner, state.north, state.south, state.entries);
+    return {
+      ...state,
+      leader: next.leader,
+      trick: [],
+      entries: next.entries,
+      tricksNS,
+      stuck: state.stuck || next.stuck,
+    };
   }
 
   private key(belief: readonly number[], state: LineState): string {

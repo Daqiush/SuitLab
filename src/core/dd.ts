@@ -19,6 +19,7 @@
  */
 
 import { Card, cardsOf, countOf } from './cards';
+import { nextLead, resolveTrick } from './rules';
 
 export type Seat = 0 | 1 | 2 | 3;
 export const SOUTH: Seat = 0;
@@ -137,11 +138,29 @@ export class DoubleDummySolver {
     leader: Seat,
     trick: readonly (Card | null)[],
     entries: number,
+    allowSwitch = true,
   ): number {
     if (trick.length === 4) return this.finishTrick(hands, leader, trick, entries);
 
     // The suit is played until both North and South are out of cards.
     if (trick.length === 0 && hands[NORTH] === 0 && hands[SOUTH] === 0) return 0;
+
+    // SuitPlay's entry model: when North is on lead, South may take over for
+    // free; when South is on lead, North may lead for one entry.
+    if (trick.length === 0 && allowSwitch) {
+      if (leader === NORTH && hands[SOUTH] !== 0) {
+        return Math.max(
+          this.value(hands, NORTH, [], entries, false),
+          this.value(hands, SOUTH, [], entries, false),
+        );
+      }
+      if (leader === SOUTH && entries > 0 && hands[NORTH] !== 0) {
+        return Math.max(
+          this.value(hands, SOUTH, [], entries, false),
+          this.value(hands, NORTH, [], entries - 1, false),
+        );
+      }
+    }
 
     const key = this.key(hands, leader, trick, entries);
     const cached = this.memo.get(key);
@@ -174,34 +193,15 @@ export class DoubleDummySolver {
     trick: readonly (Card | null)[],
     entries: number,
   ): number {
-    let winningIndex = -1;
-    let winningCard = -1;
-    for (let i = 0; i < 4; i++) {
-      const card = trick[i];
-      if (card != null && card > winningCard) {
-        winningCard = card;
-        winningIndex = i;
-      }
-    }
-    if (winningIndex < 0) return 0;
-
-    const winner = ((leader + winningIndex) % 4) as Seat;
-    const nsTrick = isNorthSouth(winner) ? 1 : 0;
+    const resolved = resolveTrick(leader, trick);
+    if (!resolved) return 0;
+    const { winner, nsTrick } = resolved;
 
     if (hands[NORTH] === 0 && hands[SOUTH] === 0) return nsTrick;
 
-    // North won: North may lead on, or South may take over — both free.
-    if (winner === NORTH && hands[NORTH] !== 0) {
-      return nsTrick + this.value(hands, NORTH, [], entries);
-    }
-
-    // Otherwise the lead returns to South; a void South must buy a North
-    // entry, and with none left every remaining trick is lost.
-    if (hands[SOUTH] === 0 && hands[NORTH] !== 0) {
-      if (entries <= 0) return nsTrick;
-      return nsTrick + this.value(hands, NORTH, [], entries - 1);
-    }
-    return nsTrick + this.value(hands, SOUTH, [], entries);
+    const next = nextLead(winner, hands[NORTH], hands[SOUTH], entries);
+    if (next.stuck) return nsTrick;
+    return nsTrick + this.value(hands, next.leader, [], next.entries);
   }
 
   private key(
