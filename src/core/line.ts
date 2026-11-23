@@ -32,6 +32,8 @@ export interface LineState {
   trick: (Card | null)[];
   entries: number;
   tricksNS: number;
+  /** South is void and no North entry is left: every remaining trick is lost. */
+  stuck?: boolean;
 }
 
 export interface LineMoveValue {
@@ -248,6 +250,9 @@ export class LineSolver {
   }
 
   private search(belief: number[], state: LineState): number {
+    if (state.stuck) {
+      return state.tricksNS >= this.target ? this.weightOf(belief) : 0;
+    }
     if (state.tricksNS >= this.target) return this.weightOf(belief);
 
     if (state.trick.length === 4) {
@@ -401,12 +406,24 @@ export class LineSolver {
     }
     if (winIndex < 0) return { ...state, trick: [] };
     const winner = ((state.leader + winIndex) % 4) as Seat;
-    return {
-      ...state,
-      leader: winner,
-      trick: [],
-      tricksNS: state.tricksNS + (isNorthSouthSeat(winner) ? 1 : 0),
-    };
+    const tricksNS = state.tricksNS + (isNorthSouthSeat(winner) ? 1 : 0);
+
+    // SuitPlay's entry model: defenders never lead next; the lead comes back
+    // to South. A void South must buy one North entry, and with no entry left
+    // the remaining tricks are simply lost.
+    if (state.south === 0 && state.north !== 0) {
+      if (state.entries <= 0) {
+        return { ...state, leader: NORTH, trick: [], tricksNS, stuck: true };
+      }
+      return {
+        ...state,
+        leader: NORTH,
+        trick: [],
+        entries: state.entries - 1,
+        tricksNS,
+      };
+    }
+    return { ...state, leader: SOUTH, trick: [], tricksNS };
   }
 
   private key(belief: readonly number[], state: LineState): string {
