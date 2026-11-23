@@ -2,6 +2,7 @@
 # Kept locally for reference only; never part of the new implementation.
 *.exe
 *.exe.c
+*.gpr
 SuitPlayEULA.txt
 SuitPlay.rep/
 suitplay_screen.png
