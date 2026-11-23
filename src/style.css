@@ -124,7 +124,7 @@ body {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
 }
@@ -647,6 +647,55 @@ a.primary:hover {
   align-self: center;
 }
 
+.toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  flex-wrap: wrap;
+}
+
+.toggles-label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-right: 2px;
+}
+
+button.toggle {
+  padding: 7px 12px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  box-shadow: 2px 2px 0 var(--shadow);
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+button.toggle::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border: 1px solid currentColor;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+button.toggle.off {
+  color: var(--ink-soft);
+  background: transparent;
+  box-shadow: none;
+  border-style: dashed;
+  opacity: 1;
+}
+
+button.toggle.off::before {
+  background: transparent;
+}
+
 .message.success {
   border-color: var(--green);
   color: var(--green);
@@ -786,16 +835,20 @@ a.primary:hover {
 
 @media (max-width: 840px) {
   .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .stat:nth-child(4) {
+  .stat {
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .stat:nth-child(2n) {
+    border-left: 1px solid var(--rule);
+  }
+
+  .stat:nth-child(2n + 1) {
     border-left: 0;
     padding-left: 0;
-  }
-
-  .stat:nth-child(-n + 3) {
-    border-bottom: 1px solid var(--rule);
   }
 
   .board {

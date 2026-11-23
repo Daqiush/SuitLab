@@ -34,6 +34,29 @@ let showHint = false;
 let busy = false;
 let dealIndex = 0;
 
+/** Which of the two spoiler statistics the player wants to see. */
+interface StatVisibility {
+  rate: boolean;
+  best: boolean;
+}
+
+const STAT_VISIBILITY_KEY = 'suitlab.statVisibility';
+
+function loadStatVisibility(): StatVisibility {
+  try {
+    const raw = localStorage.getItem(STAT_VISIBILITY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StatVisibility>;
+      return { rate: parsed.rate !== false, best: parsed.best !== false };
+    }
+  } catch {
+    /* ignore unreadable storage */
+  }
+  return { rate: true, best: true };
+}
+
+let statVisibility = loadStatVisibility();
+
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
@@ -198,11 +221,19 @@ function renderStats(): void {
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: `墩 · ${kind}`, accent: true },
     { key: '已得', value: `${view.tricksNS}`, unit: `/ ${problem.roundLimit} 墩`, done: view.tricksNS > 0 },
-    { key: '题目成功率', value: `${Math.round(problem.successRate * 100)}%` },
-    { key: '当前最优', value: currentBest },
+  ];
+
+  if (statVisibility.rate) {
+    stats.push({ key: '题目成功率', value: `${Math.round(problem.successRate * 100)}%` });
+  }
+  if (statVisibility.best) {
+    stats.push({ key: '当前最优', value: currentBest });
+  }
+
+  stats.push(
     { key: '北家进手', value: `${view.northEntries}` },
     { key: '可能分布', value: `${view.possibleLayouts}`, unit: `/ ${problem.layoutCount}` },
-  ];
+  );
 
   statsEl.replaceChildren(
     ...stats.map((item) => {
@@ -263,7 +294,8 @@ function renderMasthead(): void {
   if (!problem) return;
   const kind = problem.targetKind === 'safe' ? '确保' : '冲击';
   dealNoEl.textContent = String(dealIndex).padStart(3, '0');
-  dealKindEl.textContent = `${kind} ${problem.target} 墩 · 首攻 ${Math.round(problem.successRate * 100)}%`;
+  const rate = statVisibility.rate ? ` · 首攻 ${Math.round(problem.successRate * 100)}%` : '';
+  dealKindEl.textContent = `${kind} ${problem.target} 墩${rate}`;
 }
 
 function render(): void {
@@ -318,6 +350,29 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
 function setHint(enabled: boolean): void {
   showHint = enabled;
   ($('hint') as HTMLButtonElement).textContent = enabled ? '隐藏提示' : '提示';
+}
+
+function syncStatToggles(): void {
+  const pairs: [string, boolean][] = [
+    ['toggle-rate', statVisibility.rate],
+    ['toggle-best', statVisibility.best],
+  ];
+  for (const [id, on] of pairs) {
+    const el = $(id) as HTMLButtonElement;
+    el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    el.classList.toggle('off', !on);
+  }
+}
+
+function setStatVisibility(next: StatVisibility): void {
+  statVisibility = next;
+  try {
+    localStorage.setItem(STAT_VISIBILITY_KEY, JSON.stringify(statVisibility));
+  } catch {
+    /* storage may be unavailable; the toggle still works for this session */
+  }
+  syncStatToggles();
+  render();
 }
 
 async function newProblem(): Promise<void> {
@@ -422,10 +477,17 @@ $('hint').addEventListener('click', () => {
   setHint(!showHint);
   render();
 });
+$('toggle-rate').addEventListener('click', () => {
+  setStatVisibility({ ...statVisibility, rate: !statVisibility.rate });
+});
+$('toggle-best').addEventListener('click', () => {
+  setStatVisibility({ ...statVisibility, best: !statVisibility.best });
+});
 $('report-close').addEventListener('click', () => reportEl.classList.add('hidden'));
 
 window.addEventListener('error', (event) => {
   fileReport('未捕获的运行时错误', event.error ?? event.message);
 });
 
+syncStatToggles();
 void newProblem();
