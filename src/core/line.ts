@@ -148,8 +148,8 @@ export class LineSolver {
 
   private readonly winMemo = new Map<string, number[]>();
   /** Work budget for the exhaustive defender tie-break, reset per entry call. */
-  private localSearchBudget = 1500;
-  private readonly exactBudget = 1500;
+  private localSearchBudget = 20000;
+  private readonly exactBudget = 20000;
 
   private winSet(belief: number[], state: LineState): number[] {
     if (belief.length === 0) return [];
@@ -315,70 +315,77 @@ export class LineSolver {
 
   private defenderValue(belief: number[], state: LineState, seat: Seat): number {
     const options = belief.map((index) => this.defenderOptions(index, state, seat));
+    const keyOf = (card: Card | null): string => (card === null ? 'x' : String(card));
+    const valueOf = (card: Card | null, indices: number[]): number =>
+      this.search(indices, this.push(state, seat, card));
 
-    // The defence must not advertise anything by picking one equal card over
-    // another: it assigns every layout to one of its double-dummy optimal
-    // cards, minimising the declarer's total over the resulting partition.
-    // Enumerating all partitions is hopeless, so this is a local search
-    // (reassign one layout at a time while the total drops).
-    const assign: (Card | null)[] = options.map((list) => list[0] ?? null);
-    const branchCache = new Map<string, number>();
-
-    // The search is exact but expensive; keep a global budget so a whole
-    // solve stays interactive, then fall back to the deterministic low card.
-    const exhaustive = this.localSearchBudget > 0;
-    if (exhaustive) this.localSearchBudget -= belief.length;
-
-    const branchValue = (key: string, card: Card | null, indices: number[]): number => {
-      const cacheKey = `${key}#${indices.length}:${indices[0] ?? -1}:${indices[indices.length - 1] ?? -1}`;
-      const cached = branchCache.get(cacheKey);
-      if (cached !== undefined) return cached;
-      const value = this.search(indices, this.push(state, seat, card));
-      branchCache.set(cacheKey, value);
-      return value;
-    };
-
-    const groupsOf = (a: readonly (Card | null)[]): Map<string, number[]> => {
-      const groups = new Map<string, number[]>();
-      for (let i = 0; i < belief.length; i++) {
-        const key = a[i] === null ? 'x' : String(a[i]);
-        const list = groups.get(key);
-        if (list) list.push(belief[i]);
-        else groups.set(key, [belief[i]]);
-      }
-      return groups;
-    };
-
-    const total = (a: readonly (Card | null)[]): number => {
-      let sum = 0;
-      for (const [key, indices] of groupsOf(a)) {
-        sum += branchValue(key, key === 'x' ? null : Number(key), indices);
-      }
-      return sum;
-    };
-
-    let current = total(assign);
-    if (exhaustive) {
-      for (let pass = 0; pass < 2; pass++) {
-        let improved = false;
-        for (let i = 0; i < belief.length; i++) {
-          const original = assign[i];
-          for (const alt of options[i]) {
-            if (alt === original) continue;
-            assign[i] = alt;
-            branchCache.clear();
-            const candidate = total(assign);
-            if (candidate < current - 1e-9) {
-              current = candidate;
-              improved = true;
-              break;
-            }
-            assign[i] = original;
-          }
-        }
-        if (!improved) break;
+    // Fast path: every layout has a single double-dummy optimal card, so the
+    // defence has no choice and nothing can leak.
+    let hasTie = false;
+    for (const list of options) {
+      if (list.length > 1) {
+        hasTie = true;
+        break;
       }
     }
+
+    const assign: (Card | null)[] = options.map((list) => list[0] ?? null);
+    const groups = new Map<string, { card: Card | null; indices: number[] }>();
+    assign.forEach((card, i) => {
+      const key = keyOf(card);
+      const group = groups.get(key);
+      if (group) group.indices.push(belief[i]);
+      else groups.set(key, { card, indices: [belief[i]] });
+    });
+    const values = new Map<string, number>();
+    for (const [key, group] of groups) values.set(key, valueOf(group.card, group.indices));
+    let current = 0;
+    for (const value of values.values()) current += value;
+    if (!hasTie) return current;
+
+    // Local search: move one layout at a time to another of its equal cards
+    // while the declarer's total drops. Only the two touched branches are
+    // re-evaluated, which keeps this cheap enough for large beliefs.
+    let trials = 0;
+    const budget = this.localSearchBudget;
+    for (let pass = 0; pass < 3 && trials < budget; pass++) {
+      let improved = false;
+      for (let i = 0; i < belief.length && trials < budget; i++) {
+        const from = assign[i];
+        const fromKey = keyOf(from);
+        for (const alt of options[i]) {
+          if (alt === from || trials >= budget) continue;
+          trials++;
+          const toKey = keyOf(alt);
+          const fromGroup = groups.get(fromKey);
+          if (!fromGroup) break;
+          const toGroup = groups.get(toKey);
+          const restFrom = fromGroup.indices.filter((index) => index !== belief[i]);
+          const nextTo = toGroup ? [...toGroup.indices, belief[i]] : [belief[i]];
+          const vFrom = restFrom.length > 0 ? valueOf(fromGroup.card, restFrom) : 0;
+          const vTo = valueOf(alt, nextTo);
+          const before = (values.get(fromKey) ?? 0) + (toGroup ? values.get(toKey) ?? 0 : 0);
+          const after = vFrom + vTo;
+          if (after < before - 1e-9) {
+            fromGroup.indices = restFrom;
+            if (toGroup) toGroup.indices = nextTo;
+            else groups.set(toKey, { card: alt, indices: nextTo });
+            if (restFrom.length > 0) values.set(fromKey, vFrom);
+            else {
+              values.delete(fromKey);
+              groups.delete(fromKey);
+            }
+            values.set(toKey, vTo);
+            current += after - before;
+            assign[i] = alt;
+            improved = true;
+            break;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+    this.localSearchBudget = Math.max(0, budget - trials);
     return current;
   }
 
