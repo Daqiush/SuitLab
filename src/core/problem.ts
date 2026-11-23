@@ -104,8 +104,8 @@ function firstMoveAnalysis(
   const solver = new DoubleDummySolver();
   const valuesByMove: number[][] = [];
 
-  const addMove = (fromNorth: boolean, card: Card, entryLead: boolean) => {
-    const south2 = fromNorth && !entryLead ? south : entryLead ? south : south & ~(1 << card);
+  const addMove = (leadSeat: Seat, fromNorth: boolean, card: Card, entryLead: boolean) => {
+    const south2 = fromNorth ? south : south & ~(1 << card);
     const north2 = fromNorth ? north & ~(1 << card) : north;
     const values: number[] = [];
     for (const layout of layouts) {
@@ -113,7 +113,7 @@ function firstMoveAnalysis(
       values.push(
         solver.solve({
           hands,
-          leader: entryLead ? NORTH : leader,
+          leader: leadSeat,
           trick: [card],
           northEntries: entryLead ? northEntries - 1 : northEntries,
         }).tricks,
@@ -122,11 +122,16 @@ function firstMoveAnalysis(
     valuesByMove.push(values);
   };
 
-  const leaderHand = leader === NORTH ? north : south;
-  for (const card of cardsOf(leaderHand)) addMove(leader === NORTH, card, false);
-  // When South is on lead, North may be asked to lead for the price of one entry.
-  if (leader === SOUTH && northEntries > 0) {
-    for (const card of cardsOf(north)) addMove(true, card, true);
+  if (leader === NORTH) {
+    for (const card of cardsOf(north)) addMove(NORTH, true, card, false);
+    // South's entries are unlimited, so South may take the lead for free.
+    for (const card of cardsOf(south)) addMove(SOUTH, false, card, false);
+  } else {
+    for (const card of cardsOf(south)) addMove(SOUTH, false, card, false);
+    // North may be asked to lead for the price of one entry.
+    if (northEntries > 0) {
+      for (const card of cardsOf(north)) addMove(NORTH, true, card, true);
+    }
   }
 
   const maxTarget = Math.max(0, ...valuesByMove.flat());

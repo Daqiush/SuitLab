@@ -296,6 +296,8 @@ function renderMessage(): void {
 
   if (game.canLeadFromNorth) {
     messageEl.textContent = '南家领出：点南家牌，或点北家牌领出（消耗 1 个进手）。';
+  } else if (game.canLeadFromSouth) {
+    messageEl.textContent = '北家领出：点北家牌，或点南家牌领出（南家进手无限，免费）。';
   } else if (game.currentSeat === NORTH) {
     messageEl.textContent = game.trick.length === 0 ? '北家领出。' : '北家跟牌。';
   } else if (game.currentSeat === SOUTH) {

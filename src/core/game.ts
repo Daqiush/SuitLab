@@ -33,6 +33,8 @@ export interface MoveOption {
   fromNorth: boolean;
   /** True when North is asked to lead after South won, spending an entry. */
   entryLead: boolean;
+  /** True when North is on lead and South takes over for free. */
+  freeLeadFromSouth: boolean;
   card: Card;
   /** Layouts (among the currently possible ones) where this move keeps the target alive. */
   wins: number;
@@ -192,37 +194,56 @@ export class Game {
     );
   }
 
+  /** North is on lead and may hand the lead to South for free. */
+  get canLeadFromSouth(): boolean {
+    return (
+      this.status === 'playing' &&
+      this.trick.length === 0 &&
+      this.leader === NORTH &&
+      countOf(this.south) > 0
+    );
+  }
+
   /** All legal North/South moves, with the survival count for each. */
   options(): MoveOption[] {
     if (!this.northSouthToPlay) return [];
 
     const seat = this.currentSeat;
-    const raw: { fromNorth: boolean; entryLead: boolean; card: Card }[] = [];
+    const raw: { fromNorth: boolean; entryLead: boolean; freeLeadFromSouth: boolean; card: Card }[] = [];
     const handMask = seat === NORTH ? this.north : this.south;
     for (const card of cardsOf(handMask)) {
-      raw.push({ fromNorth: seat === NORTH, entryLead: false, card });
+      raw.push({ fromNorth: seat === NORTH, entryLead: false, freeLeadFromSouth: false, card });
     }
 
-    // At the start of a trick South won, North may be asked to lead for the
-    // price of one entry.
+    // South is on lead: North may be asked to lead for the price of one entry.
     if (this.canLeadFromNorth) {
       for (const card of cardsOf(this.north)) {
-        raw.push({ fromNorth: true, entryLead: true, card });
+        raw.push({ fromNorth: true, entryLead: true, freeLeadFromSouth: false, card });
       }
     }
 
-    const options: MoveOption[] = raw.map(({ fromNorth, entryLead, card }) => {
-      const { wins, total } = this.evaluateNsMove(fromNorth, entryLead, card);
-      return {
-        fromNorth,
-        entryLead,
-        card,
-        wins,
-        total,
-        winRate: total === 0 ? 0 : wins / total,
-        optimal: false,
-      };
-    });
+    // North is on lead: South's entries are unlimited, so South may lead instead.
+    if (this.canLeadFromSouth) {
+      for (const card of cardsOf(this.south)) {
+        raw.push({ fromNorth: false, entryLead: false, freeLeadFromSouth: true, card });
+      }
+    }
+
+    const options: MoveOption[] = raw.map(
+      ({ fromNorth, entryLead, freeLeadFromSouth, card }) => {
+        const { wins, total } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
+        return {
+          fromNorth,
+          entryLead,
+          freeLeadFromSouth,
+          card,
+          wins,
+          total,
+          winRate: total === 0 ? 0 : wins / total,
+          optimal: false,
+        };
+      },
+    );
 
     const best = Math.max(...options.map((o) => o.wins), 0);
     for (const option of options) option.optimal = option.wins === best;
@@ -254,6 +275,7 @@ export class Game {
       const refutation = this.losingLayoutFor(
         fromNorth,
         option.entryLead,
+        option.freeLeadFromSouth,
         card,
         this.possible,
       );
@@ -263,6 +285,7 @@ export class Game {
       this.possible = this.layoutsWhereNsMoveWins(
         fromNorth,
         option.entryLead,
+        option.freeLeadFromSouth,
         card,
         this.possible,
       );
@@ -272,6 +295,8 @@ export class Game {
     if (option.entryLead) {
       this.leader = NORTH;
       this.northEntries -= 1;
+    } else if (option.freeLeadFromSouth) {
+      this.leader = SOUTH;
     }
     if (fromNorth) this.north &= ~(1 << card);
     else this.south &= ~(1 << card);
@@ -359,11 +384,17 @@ export class Game {
     ];
   }
 
-  private contextFor(fromNorth: boolean, entryLead: boolean, card: Card): MoveContext {
+  private contextFor(
+    fromNorth: boolean,
+    entryLead: boolean,
+    freeLeadFromSouth: boolean,
+    card: Card,
+  ): MoveContext {
+    const leader = entryLead ? NORTH : freeLeadFromSouth ? SOUTH : this.leader;
     return {
       south: fromNorth ? this.south : this.south & ~(1 << card),
       north: fromNorth ? this.north & ~(1 << card) : this.north,
-      leader: entryLead ? NORTH : this.leader,
+      leader,
       entries: entryLead ? this.northEntries - 1 : this.northEntries,
       trick: [...this.trick, card],
     };
@@ -372,9 +403,10 @@ export class Game {
   private evaluateNsMove(
     fromNorth: boolean,
     entryLead: boolean,
+    freeLeadFromSouth: boolean,
     card: Card,
   ): { wins: number; total: number } {
-    const ctx = this.contextFor(fromNorth, entryLead, card);
+    const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
     let wins = 0;
     for (const layoutIndex of this.possible) {
       if (this.nsMoveWins(layoutIndex, ctx)) wins++;
@@ -402,20 +434,22 @@ export class Game {
   private layoutsWhereNsMoveWins(
     fromNorth: boolean,
     entryLead: boolean,
+    freeLeadFromSouth: boolean,
     card: Card,
     from: readonly number[],
   ): number[] {
-    const ctx = this.contextFor(fromNorth, entryLead, card);
+    const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
     return from.filter((layoutIndex) => this.nsMoveWins(layoutIndex, ctx));
   }
 
   private losingLayoutFor(
     fromNorth: boolean,
     entryLead: boolean,
+    freeLeadFromSouth: boolean,
     card: Card,
     from: readonly number[],
   ): number | null {
-    const ctx = this.contextFor(fromNorth, entryLead, card);
+    const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
     return from.find((layoutIndex) => !this.nsMoveWins(layoutIndex, ctx)) ?? null;
   }
 

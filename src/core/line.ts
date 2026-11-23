@@ -198,11 +198,20 @@ export class LineSolver {
       best = Math.max(best, this.search(belief, this.push(state, seat, card)));
     }
 
-    // At the start of a trick South won, North may be asked to lead for the
-    // price of one entry.
+    // South is on lead: North may be asked to lead for the price of one entry.
     if (state.trick.length === 0 && state.leader === SOUTH && state.entries > 0 && state.north !== 0) {
       for (const card of cardsOf(state.north)) {
         best = Math.max(best, this.search(belief, this.entryLead(state, card)));
+      }
+    }
+
+    // North is on lead: South's entries are unlimited, so South may lead instead.
+    if (state.trick.length === 0 && state.leader === NORTH && state.south !== 0) {
+      for (const card of cardsOf(state.south)) {
+        best = Math.max(
+          best,
+          this.search(belief, this.push({ ...state, leader: SOUTH }, SOUTH, card)),
+        );
       }
     }
     return best;
