@@ -1,8 +1,8 @@
 import './style.css';
-import { Card, cardsOf, countOf, handText, labelOf } from './core/cards';
+import { Card, cardsOf, countOf, hand, handText, labelOf } from './core/cards';
 import { Game, MoveOption } from './core/game';
 import { EAST, NORTH, SEAT_LABELS, SOUTH, WEST } from './core/dd';
-import { Problem, generateProblem } from './core/problem';
+import { Problem, generateProblem, problemFromHands } from './core/problem';
 
 const SUIT = '♠';
 
@@ -190,11 +190,18 @@ function renderTrick(): void {
   for (const { seat, name } of order) {
     const slot = document.createElement('div');
     slot.className = `trick-slot ${name}`;
-    const card = bySeat.get(seat);
-    if (card == null) {
+    if (!bySeat.has(seat)) {
       slot.classList.add('empty');
     } else {
-      slot.append(makeStaticCard(card, 'played'));
+      const card = bySeat.get(seat);
+      if (card == null) {
+        const discard = document.createElement('div');
+        discard.className = 'void-marker';
+        discard.textContent = '垫';
+        slot.append(discard);
+      } else {
+        slot.append(makeStaticCard(card, 'played'));
+      }
     }
     trickEl.append(slot);
   }
@@ -286,8 +293,7 @@ function renderMasthead(): void {
   dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
-function render(): void {
-  if (!problem || !game) return;
+function render(): void {  if (!problem || !game) return;
 
   currentOptions = game.status === 'playing' ? game.options() : [];
 
@@ -363,6 +369,26 @@ function setStatVisibility(next: StatVisibility): void {
   render();
 }
 
+/**
+ * Optional deep link for reproducing a specific combination, e.g.
+ * `/?n=AKJT7&s=9632&entries=1`. Useful to compare against SuitPlay.
+ */
+function problemFromQuery(): { problem: Problem | null; requested: boolean } {
+  const query = new URLSearchParams(window.location.search);
+  const n = query.get('n');
+  const s = query.get('s');
+  if (!n || !s) return { problem: null, requested: false };
+  try {
+    const entries = Number(query.get('entries') ?? '1');
+    const problem = problemFromHands(hand(n), hand(s), Number.isFinite(entries) ? entries : 1);
+    return { problem, requested: true };
+  } catch {
+    return { problem: null, requested: true };
+  }
+}
+
+const queryDeal = problemFromQuery();
+
 async function newProblem(): Promise<void> {
   if (busy) return;
   busy = true;
@@ -371,11 +397,14 @@ async function newProblem(): Promise<void> {
 
   const started = performance.now();
   try {
-    const result = generateProblem();
+    const result = queryDeal.problem ?? generateProblem();
     problem = result;
     game = new Game(result);
     dealIndex += 1;
     setHint(false);
+    if (queryDeal.requested && !queryDeal.problem) {
+      messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
+    }
   } catch (error) {
     fileReport('生成题目失败', error);
     return;

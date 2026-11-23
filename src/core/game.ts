@@ -99,7 +99,9 @@ export class Game {
   }
 
   get northSouthToPlay(): boolean {
-    return this.status === 'playing' && isNorthSouthSeat(this.currentSeat);
+    if (this.status !== 'playing' || !isNorthSouthSeat(this.currentSeat)) return false;
+    const hand = this.currentSeat === NORTH ? this.north : this.south;
+    return hand !== 0;
   }
 
   get canLeadFromNorth(): boolean {
@@ -184,15 +186,40 @@ export class Game {
     else this.south &= ~(1 << card);
     this.trick.push(card);
 
-    if (this.trick.length === 4) this.finishTrick();
-    this.checkFinished();
-    if (this.status === 'playing') this.autoDefend();
+    this.advance();
   }
 
-  /** Let East/West play until it is North/South's turn again. */
+  /** Let the engine play out voids and East/West until North/South must act. */
   autoDefend(): void {
+    this.advance();
+  }
+
+  advance(): void {
     while (this.status === 'playing') {
-      if (isNorthSouthSeat(this.currentSeat)) break;
+      if (this.trick.length === 4) {
+        this.finishTrick();
+        this.checkFinished();
+        if (this.trick.length === 4) break; // defensive: unresolved trick
+        continue;
+      }
+
+      // A hand that is void on lead cannot lead the suit; the lead passes to
+      // its partner (South has unlimited entries, so this is free).
+      if (this.trick.length === 0 && (this.leader === NORTH || this.leader === SOUTH)) {
+        const leaderHand = this.leader === NORTH ? this.north : this.south;
+        if (leaderHand === 0) {
+          this.leader = this.leader === NORTH ? SOUTH : NORTH;
+        }
+      }
+
+      const seat = this.currentSeat;
+      if (isNorthSouthSeat(seat)) {
+        const hand = seat === NORTH ? this.north : this.south;
+        if (hand !== 0) break; // the player has a decision to make
+        this.trick.push(null); // run out of the suit: discard
+        continue;
+      }
+
       if (this.possible.length === 0) {
         this.status = 'failed';
         this.message = '没有与已出牌一致的分布，对局中止。';
@@ -200,8 +227,6 @@ export class Game {
       }
       const action = this.choiceForDefence();
       this.applyDefenceAction(action);
-      if (this.trick.length === 4) this.finishTrick();
-      this.checkFinished();
     }
   }
 
@@ -436,7 +461,7 @@ export class Game {
       this.message = `完成 ${this.tricksNS} 墩，达到目标 ${this.problem.target} 墩。`;
       return;
     }
-    if (this.north === 0 || this.south === 0) {
+    if (this.north === 0 && this.south === 0) {
       this.status = 'failed';
       this.message = `牌打完了，只拿到 ${this.tricksNS} 墩，未达到目标 ${this.problem.target} 墩。`;
     }

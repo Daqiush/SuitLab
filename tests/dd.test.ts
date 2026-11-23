@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
 import { DoubleDummySolver, EAST, Hands, NORTH, SOUTH, WEST, solveTricks } from '../src/core/dd';
+import { opponentLayouts } from '../src/core/problem';
 
 function hands(n: string, s: string, e: string, w: string): Hands {
   return [hand(s), hand(w), hand(n), hand(e)];
@@ -60,9 +61,25 @@ describe('double dummy single-suit solver', () => {
     expect(solveTricks(h, NORTH)).toBeLessThanOrEqual(3);
   });
 
-  it('is invariant when all seats are rotated by two', () => {
-    const h = hands('A2', 'Q3', 'K4', '765');
-    const rotated: Hands = [h[NORTH], h[SOUTH], h[WEST], h[EAST]];
+  it('analyses a 5-4 fit over five rounds, like SuitPlay', () => {
+    // North AKJT7 opposite South 9632: opponents hold Q,8,5,4.
+    // Four tricks are always available; five need the queen to be caught.
+    const north = hand('AKJT7');
+    const south = hand('9632');
+    const values = opponentLayouts(north, south).map((layout) => solveTricks(layout, SOUTH, 1));
+    expect(Math.min(...values)).toBe(4);
+    expect(values.filter((v) => v === 5).length).toBe(12);
+  });
+
+  it('keeps the lead in the partnership when a hand has run out', () => {
+    // North is the long hand, South runs out after two rounds and discards.
+    const h = hands('AKQJ', 'T9', '876', '5432');
+    expect(solveTricks(h, SOUTH)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('is invariant under a 180° rotation when no entry is involved', () => {
+    const h = hands('A', 'K', 'Q', 'J');
+    const rotated: Hands = [h[NORTH], h[EAST], h[SOUTH], h[WEST]];
     expect(solveTricks(rotated, NORTH)).toBe(solveTricks(h, SOUTH));
   });
 

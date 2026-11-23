@@ -7,9 +7,13 @@
  *    trick, North may be asked to lead the next trick, which spends one of
  *    them. When North wins a trick, North leads for free.
  *
- * The solver is exact (minimax over all legal cards). A defender that is
- * void in the suit simply discards, which is represented by a `null` slot in
- * the current trick.
+ * The solver is exact (minimax over all legal cards). A hand that is void in
+ * the suit simply discards, which is represented by a `null` slot in the
+ * current trick.
+ *
+ * Trick model (same as SuitPlay): the suit is played until *both* North and
+ * South have run out. The short hand discards on the later rounds, so a 5-4
+ * fit is analysed over five rounds, not four.
  *
  * Seats are ordered clockwise: 0 = South, 1 = West, 2 = North, 3 = East.
  */
@@ -136,8 +140,8 @@ export class DoubleDummySolver {
   ): number {
     if (trick.length === 4) return this.finishTrick(hands, leader, trick, entries);
 
-    // The round is over as soon as either North or South has no card left.
-    if (trick.length === 0 && (hands[NORTH] === 0 || hands[SOUTH] === 0)) return 0;
+    // The suit is played until both North and South are out of cards.
+    if (trick.length === 0 && hands[NORTH] === 0 && hands[SOUTH] === 0) return 0;
 
     const key = this.key(hands, leader, trick, entries);
     const cached = this.memo.get(key);
@@ -184,7 +188,7 @@ export class DoubleDummySolver {
     const winner = ((leader + winningIndex) % 4) as Seat;
     const nsTrick = isNorthSouth(winner) ? 1 : 0;
 
-    if (hands[NORTH] === 0 || hands[SOUTH] === 0) return nsTrick;
+    if (hands[NORTH] === 0 && hands[SOUTH] === 0) return nsTrick;
 
     if (winner === SOUTH) {
       let best = this.value(hands, SOUTH, [], entries);
@@ -212,7 +216,7 @@ export function solveTricks(hands: Hands, leader: Seat, northEntries = 0): numbe
   return new DoubleDummySolver().solve({ hands, leader, northEntries }).tricks;
 }
 
-/** Remaining rounds in the suit: limited by whichever N/S hand runs out first. */
+/** Rounds available in the suit: the longer North/South hand sets the limit. */
 export function roundsLeft(hands: Hands): number {
-  return Math.min(countOf(hands[SOUTH]), countOf(hands[NORTH]));
+  return Math.max(countOf(hands[SOUTH]), countOf(hands[NORTH]));
 }

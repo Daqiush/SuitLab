@@ -12,14 +12,7 @@
  */
 
 import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
-import {
-  DoubleDummySolver,
-  Hands,
-  NORTH,
-  SOUTH,
-  Seat,
-  solveTricks,
-} from './dd';
+import { DoubleDummySolver, Hands, SOUTH, Seat, solveTricks } from './dd';
 
 export type TargetKind = 'push' | 'safe';
 
@@ -93,31 +86,28 @@ function highestTarget(values: readonly number[], predicate: (rate: number) => b
 
 /**
  * Best survival rate for each target, measured over the *first* North/South
- * move only. This is the number the UI reports, so that "题目成功率" matches
- * the "当前最优" figure shown on the first turn.
+ * move only, plus the raw per-move double-dummy values (used to reject
+ * trivial deals).
  *
- * Index `t` of the result is the best fraction of layouts a single lead can
+ * Index `t` of `coverage` is the best fraction of layouts a single lead can
  * keep alive for a target of `t` tricks.
  */
-function firstMoveCoverage(
+function firstMoveAnalysis(
   north: number,
   south: number,
   northEntries: number,
   layouts: readonly Hands[],
-): number[] {
+): { coverage: number[]; valuesByMove: number[][] } {
   const solver = new DoubleDummySolver();
   const valuesByMove: number[][] = [];
 
-  const addMove = (fromNorth: boolean, card: Card) => {
-    const south2 = fromNorth ? south : south & ~(1 << card);
-    const north2 = fromNorth ? north & ~(1 << card) : north;
-    const leader: Seat = fromNorth ? NORTH : SOUTH;
-    const entries = fromNorth ? northEntries - 1 : northEntries;
+  const addMove = (card: Card) => {
+    const south2 = south & ~(1 << card);
     const values: number[] = [];
     for (const layout of layouts) {
-      const hands: Hands = [south2, layout[1], north2, layout[3]];
+      const hands: Hands = [south2, layout[1], north, layout[3]];
       values.push(
-        solver.solve({ hands, leader, trick: [card], northEntries: entries }).tricks,
+        solver.solve({ hands, leader: SOUTH, trick: [card], northEntries }).tricks,
       );
     }
     valuesByMove.push(values);
@@ -125,8 +115,7 @@ function firstMoveCoverage(
 
   // The opening lead is always South's: North entries may only be spent after
   // South has won a trick, so they do not enter the first-move statistics.
-  for (const card of cardsOf(south)) addMove(false, card);
-  void northEntries;
+  for (const card of cardsOf(south)) addMove(card);
 
   const maxTarget = Math.max(0, ...valuesByMove.flat());
   const coverage: number[] = new Array(maxTarget + 1).fill(0);
@@ -139,7 +128,7 @@ function firstMoveCoverage(
     }
     coverage[target] = layouts.length === 0 ? 0 : best / layouts.length;
   }
-  return coverage;
+  return { coverage, valuesByMove };
 }
 
 function highestCoverageTarget(coverage: readonly number[], floor: number): number {
@@ -150,12 +139,33 @@ function highestCoverageTarget(coverage: readonly number[], floor: number): numb
 }
 
 /**
+ * A deal is trivial when there is nothing to decide:
+ *  - the target is one trick or less, or
+ *  - every legal opening lead keeps the target alive in every layout.
+ */
+function isTrivialTarget(
+  target: number,
+  valuesByMove: readonly number[][],
+  layoutCount: number,
+): boolean {
+  if (target <= 1) return true;
+  const wins = valuesByMove.map((values) => values.filter((v) => v >= target).length);
+  const best = Math.max(0, ...wins);
+  if (best === 0) return true;
+  if (best === layoutCount && wins.every((w) => w === best)) return true;
+  return false;
+}
+
+/**
  * Deal one problem. Returns `null` when the deal is degenerate (e.g. the
  * opponents own every honour); callers retry with the same Rng.
  */
 /** Visible N/S card counts and their relative frequency. 7-9 dominate. */
 const NS_TOTALS = [6, 7, 8, 9, 10] as const;
 const NS_WEIGHTS = [1, 3, 5, 4, 2] as const;
+
+/** The top goal is only offered when a single line still covers this much. */
+const MIN_TOP_RATE = 0.2;
 
 function pickNsTotal(rng: Rng): number {
   const totalWeight = NS_WEIGHTS.reduce((a, b) => a + b, 0);
@@ -165,6 +175,71 @@ function pickNsTotal(rng: Rng): number {
     if (roll < 0) return NS_TOTALS[i];
   }
   return NS_TOTALS[NS_TOTALS.length - 1];
+}
+
+interface Analysis {
+  roundLimit: number;
+  layouts: Hands[];
+  dd: number[];
+  coverage: number[];
+  valuesByMove: number[][];
+}
+
+function analyse(north: number, south: number, northEntries: number): Analysis {
+  // SuitPlay's trick model: the suit is played until the *longer* N/S hand
+  // runs out, so a 5-4 fit is analysed over five rounds (the short hand
+  // discards on the last round).
+  const layouts = opponentLayouts(north, south);
+  const dd = ddValues(layouts, northEntries);
+  const { coverage, valuesByMove } = firstMoveAnalysis(north, south, northEntries, layouts);
+  return {
+    roundLimit: Math.max(countOf(north), countOf(south)),
+    layouts,
+    dd,
+    coverage,
+    valuesByMove,
+  };
+}
+
+function toProblem(
+  north: number,
+  south: number,
+  northEntries: number,
+  analysis: Analysis,
+  target: number,
+): Problem | null {
+  const successRate = analysis.coverage[target] ?? 0;
+  if (target <= 0 || successRate <= 0) return null;
+  return {
+    north,
+    south,
+    northEntries,
+    roundLimit: analysis.roundLimit,
+    target,
+    targetKind: successRate >= 1 ? 'safe' : 'push',
+    successRate,
+    layoutCount: analysis.layouts.length,
+    layouts: analysis.layouts,
+    ddValues: analysis.dd,
+  };
+}
+
+/**
+ * Build a problem for a specific visible holding (used by the `?n=&s=` URL
+ * hook and by tests). The goal is the highest one a single line still covers.
+ */
+export function problemFromHands(
+  north: number,
+  south: number,
+  northEntries = 1,
+): Problem | null {
+  if (countOf(north | south) > 13) return null;
+  const analysis = analyse(north, south, northEntries);
+  if (analysis.roundLimit <= 1) return null;
+  const target = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
+  if (target === 0) return null;
+  if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
+  return toProblem(north, south, northEntries, analysis, target);
 }
 
 export function createProblem(rng: Rng = Math.random): Problem | null {
@@ -179,37 +254,28 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
   const north = northCards.reduce((m, c) => m | (1 << c), 0);
   const south = southCards.reduce((m, c) => m | (1 << c), 0);
 
-  const roundLimit = Math.min(countOf(north), countOf(south));
-  if (roundLimit === 0) return null;
-
   const northEntries = 1 + Math.floor(rng() * 2); // 1 or 2
-  const layouts = opponentLayouts(north, south);
-  const dd = ddValues(layouts, northEntries);
-  const coverage = firstMoveCoverage(north, south, northEntries, layouts);
+  const analysis = analyse(north, south, northEntries);
+  if (analysis.roundLimit <= 1) return null;
 
-  const safeTarget = highestCoverageTarget(coverage, 1);
-  const pushTarget = highestCoverageTarget(coverage, 0.25);
-  if (pushTarget === 0) return null;
+  const safeTarget = highestCoverageTarget(analysis.coverage, 1);
+  const topTarget = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
+  if (topTarget === 0) return null;
 
-  // Mix "make the contract" problems with "safety play" problems.
-  let target = pushTarget;
-  if (safeTarget >= 2 && rng() < 0.5) target = safeTarget;
-  const targetKind: TargetKind = (coverage[target] ?? 0) >= 1 ? 'safe' : 'push';
-  const successRate = coverage[target] ?? 0;
-  if (target <= 0 || successRate <= 0) return null;
+  // Mostly aim for the highest goal that still has a real chance; sometimes
+  // pick a fully safe goal when it actually contains a wrong line to avoid.
+  let target = topTarget;
+  if (
+    safeTarget >= 2 &&
+    rng() < 0.3 &&
+    !isTrivialTarget(safeTarget, analysis.valuesByMove, analysis.layouts.length)
+  ) {
+    target = safeTarget;
+  }
 
-  return {
-    north,
-    south,
-    northEntries,
-    roundLimit,
-    target,
-    targetKind,
-    successRate,
-    layoutCount: layouts.length,
-    layouts,
-    ddValues: dd,
-  };
+  if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
+
+  return toProblem(north, south, northEntries, analysis, target);
 }
 
 /** Retry until a usable problem is produced. */
