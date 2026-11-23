@@ -109,6 +109,9 @@ export class Game {
   /** A finished trick stays on the table until the player clears it. */
   awaitingClear = false;
 
+  /** Seat that led the trick currently shown on the table. */
+  trickLeader: Seat = SOUTH;
+
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
    * distribution) has several equally good choices, one is picked at random
@@ -148,6 +151,7 @@ export class Game {
     this.refutation = null;
     this.deviation = null;
     this.awaitingClear = false;
+    this.trickLeader = this.problem.openingLeader;
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -332,9 +336,7 @@ export class Game {
     } else if (option.freeLeadFromSouth) {
       this.leader = SOUTH;
     }
-    if (fromNorth) this.north &= ~(1 << card);
-    else this.south &= ~(1 << card);
-    this.trick.push(card);
+    this.pushCard(fromNorth ? NORTH : SOUTH, card);
 
     this.advance();
   }
@@ -367,7 +369,7 @@ export class Game {
       if (isNorthSouthSeat(seat)) {
         const hand = seat === NORTH ? this.north : this.south;
         if (hand !== 0) break; // the player has a decision to make
-        this.trick.push(null); // run out of the suit: discard
+        this.pushCard(seat, null); // run out of the suit: discard
         continue;
       }
 
@@ -620,7 +622,7 @@ export class Game {
         (layoutIndex) => this.defenderRemaining(layoutIndex, seat) === 0,
       );
     }
-    this.trick.push(card);
+    this.pushCard(seat, card);
   }
 
   /** Clear the finished trick and move on to the next one. */
@@ -630,6 +632,16 @@ export class Game {
     this.trick = [];
     this.advance();
     return true;
+  }
+
+  private pushCard(seat: Seat, card: Card | null): void {
+    if (this.trick.length === 0) this.trickLeader = this.leader;
+    this.trick.push(card);
+    if (card === null) return;
+    if (seat === NORTH) this.north &= ~(1 << card);
+    else if (seat === SOUTH) this.south &= ~(1 << card);
+    else if (seat === WEST) this.westPlayed |= 1 << card;
+    else this.eastPlayed |= 1 << card;
   }
 
   private finishTrick(): void {

@@ -188,7 +188,7 @@ function renderTrick(): void {
 
   const bySeat = new Map<number, Card | null>();
   game.trick.forEach((card, index) => {
-    bySeat.set((game!.leader + index) % 4, card);
+    bySeat.set((game!.trickLeader + index) % 4, card);
   });
 
   const order: { seat: number; name: string }[] = [
