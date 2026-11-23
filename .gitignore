@@ -1,0 +1,21 @@
+# Original third-party artifacts and reverse-engineered output.
+# Kept locally for reference only; never part of the new implementation.
+*.exe
+*.exe.c
+SuitPlayEULA.txt
+SuitPlay.rep/
+suitplay_screen.png
+
+# Local tooling / build output
+node_modules/
+dist/
+.vite/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local debug and generated reports
+debug/
+reports/
+*.local.json
