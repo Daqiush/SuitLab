@@ -11,8 +11,15 @@
  *  - "safe": a target that every layout can make (a safety play).
  */
 
-import { ALL_CARDS, FULL_MASK, countOf } from './cards';
-import { Hands, SOUTH, Seat, solveTricks } from './dd';
+import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
+import {
+  DoubleDummySolver,
+  Hands,
+  NORTH,
+  SOUTH,
+  Seat,
+  solveTricks,
+} from './dd';
 
 export type TargetKind = 'push' | 'safe';
 
@@ -85,13 +92,85 @@ function highestTarget(values: readonly number[], predicate: (rate: number) => b
 }
 
 /**
+ * Best survival rate for each target, measured over the *first* North/South
+ * move only. This is the number the UI reports, so that "题目成功率" matches
+ * the "当前最优" figure shown on the first turn.
+ *
+ * Index `t` of the result is the best fraction of layouts a single lead can
+ * keep alive for a target of `t` tricks.
+ */
+function firstMoveCoverage(
+  north: number,
+  south: number,
+  northEntries: number,
+  layouts: readonly Hands[],
+): number[] {
+  const solver = new DoubleDummySolver();
+  const valuesByMove: number[][] = [];
+
+  const addMove = (fromNorth: boolean, card: Card) => {
+    const south2 = fromNorth ? south : south & ~(1 << card);
+    const north2 = fromNorth ? north & ~(1 << card) : north;
+    const leader: Seat = fromNorth ? NORTH : SOUTH;
+    const entries = fromNorth ? northEntries - 1 : northEntries;
+    const values: number[] = [];
+    for (const layout of layouts) {
+      const hands: Hands = [south2, layout[1], north2, layout[3]];
+      values.push(
+        solver.solve({ hands, leader, trick: [card], northEntries: entries }).tricks,
+      );
+    }
+    valuesByMove.push(values);
+  };
+
+  // The opening lead is always South's: North entries may only be spent after
+  // South has won a trick, so they do not enter the first-move statistics.
+  for (const card of cardsOf(south)) addMove(false, card);
+  void northEntries;
+
+  const maxTarget = Math.max(0, ...valuesByMove.flat());
+  const coverage: number[] = new Array(maxTarget + 1).fill(0);
+  for (let target = 0; target <= maxTarget; target++) {
+    let best = 0;
+    for (const values of valuesByMove) {
+      let wins = 0;
+      for (const value of values) if (value >= target) wins++;
+      if (wins > best) best = wins;
+    }
+    coverage[target] = layouts.length === 0 ? 0 : best / layouts.length;
+  }
+  return coverage;
+}
+
+function highestCoverageTarget(coverage: readonly number[], floor: number): number {
+  for (let target = coverage.length - 1; target >= 1; target--) {
+    if (coverage[target] >= floor) return target;
+  }
+  return 0;
+}
+
+/**
  * Deal one problem. Returns `null` when the deal is degenerate (e.g. the
  * opponents own every honour); callers retry with the same Rng.
  */
+/** Visible N/S card counts and their relative frequency. 7-9 dominate. */
+const NS_TOTALS = [6, 7, 8, 9, 10] as const;
+const NS_WEIGHTS = [1, 3, 5, 4, 2] as const;
+
+function pickNsTotal(rng: Rng): number {
+  const totalWeight = NS_WEIGHTS.reduce((a, b) => a + b, 0);
+  let roll = rng() * totalWeight;
+  for (let i = 0; i < NS_TOTALS.length; i++) {
+    roll -= NS_WEIGHTS[i];
+    if (roll < 0) return NS_TOTALS[i];
+  }
+  return NS_TOTALS[NS_TOTALS.length - 1];
+}
+
 export function createProblem(rng: Rng = Math.random): Problem | null {
-  const totalNs = 8 + Math.floor(rng() * 2); // 8 or 9 visible cards
+  const totalNs = pickNsTotal(rng);
   const minNorth = Math.max(2, totalNs - 5);
-  const maxNorth = Math.min(5, totalNs - 2);
+  const maxNorth = Math.min(6, totalNs - 2);
   const northCount = minNorth + Math.floor(rng() * (maxNorth - minNorth + 1));
 
   const deck = shuffled(ALL_CARDS, rng);
@@ -106,15 +185,17 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
   const northEntries = 1 + Math.floor(rng() * 2); // 1 or 2
   const layouts = opponentLayouts(north, south);
   const dd = ddValues(layouts, northEntries);
+  const coverage = firstMoveCoverage(north, south, northEntries, layouts);
 
-  const safeTarget = highestTarget(dd, (r) => r >= 1);
-  const pushTarget = highestTarget(dd, (r) => r >= 0.5);
+  const safeTarget = highestCoverageTarget(coverage, 1);
+  const pushTarget = highestCoverageTarget(coverage, 0.25);
   if (pushTarget === 0) return null;
 
   // Mix "make the contract" problems with "safety play" problems.
-  const targetKind: TargetKind = safeTarget > 0 && rng() < 0.45 ? 'safe' : 'push';
-  const target = targetKind === 'safe' ? safeTarget : pushTarget;
-  const successRate = rateAt(dd, target);
+  let target = pushTarget;
+  if (safeTarget >= 2 && rng() < 0.5) target = safeTarget;
+  const targetKind: TargetKind = (coverage[target] ?? 0) >= 1 ? 'safe' : 'push';
+  const successRate = coverage[target] ?? 0;
   if (target <= 0 || successRate <= 0) return null;
 
   return {

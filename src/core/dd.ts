@@ -49,6 +49,11 @@ function isNorthSouth(seat: Seat): boolean {
   return seat === SOUTH || seat === NORTH;
 }
 
+/** Public helper for the game/UI layer. */
+export function isNorthSouthSeat(seat: Seat): boolean {
+  return isNorthSouth(seat);
+}
+
 /**
  * Exact double-dummy value of a single-suit position.
  *
@@ -69,8 +74,19 @@ export class DoubleDummySolver {
     const entries = Math.min(input.northEntries ?? 0, this.maxNorthEntries);
 
     const seat = ((leader + trick.length) % 4) as Seat;
+
+    // The caller may hand us a complete trick (e.g. when evaluating the last
+    // card of a trick); resolve it instead of asking for another card.
+    if (trick.length === 4) {
+      return { tricks: this.value(hands, leader, trick, entries), bestCards: [] };
+    }
+
     const cards = cardsOf(hands[seat]);
-    if (cards.length === 0) return { tricks: 0, bestCards: [] };
+    if (cards.length === 0) {
+      // The seat due to play is void: resolve the rest of the trick (and the
+      // following ones) with the normal discard logic.
+      return { tricks: this.value(hands, leader, trick, entries), bestCards: [] };
+    }
 
     const values = new Map<Card, number>();
     for (const card of cards) {
@@ -92,6 +108,7 @@ export class DoubleDummySolver {
     const entries = Math.min(input.northEntries ?? 0, this.maxNorthEntries);
     const seat = ((leader + trick.length) % 4) as Seat;
     const out = new Map<Card, number>();
+    if (trick.length === 4) return out;
     for (const card of cardsOf(hands[seat])) {
       out.set(card, this.childValue(hands, leader, trick, entries, seat, card));
     }

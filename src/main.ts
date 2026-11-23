@@ -1,0 +1,386 @@
+import './style.css';
+import { Card, cardsOf, countOf, handText, labelOf } from './core/cards';
+import { Game, MoveOption } from './core/game';
+import { EAST, NORTH, SEAT_LABELS, SOUTH, WEST } from './core/dd';
+import { Problem, generateProblem } from './core/problem';
+
+const SUIT = '♠';
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing element #${id}`);
+  return el as T;
+};
+
+const statsEl = $('stats');
+const northEl = $('north');
+const southEl = $('south');
+const westEl = $('west');
+const eastEl = $('east');
+const trickEl = $('trick');
+const messageEl = $('message');
+const busyEl = $('busy');
+const reportEl = $('report');
+const reportReasonEl = $('report-reason');
+const reportBodyEl = $('report-body');
+const reportDownloadEl = $<HTMLAnchorElement>('report-download');
+
+let problem: Problem | null = null;
+let game: Game | null = null;
+let currentOptions: MoveOption[] = [];
+let showHint = false;
+let busy = false;
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
+function cardFace(card: Card, extraClass = ''): string {
+  return `<span class="rank">${labelOf(card)}</span><span class="suit">${SUIT}</span>`;
+}
+
+function makeButton(
+  card: Card,
+  classes: string,
+  onClick?: () => void,
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `card ${classes}`.trim();
+  button.innerHTML = cardFace(card);
+  if (onClick) {
+    button.addEventListener('click', onClick);
+  } else {
+    button.setAttribute('aria-disabled', 'true');
+  }
+  return button;
+}
+
+function makeStaticCard(card: Card, classes: string): HTMLDivElement {
+  const div = document.createElement('div');
+  div.className = `card ${classes}`.trim();
+  div.innerHTML = cardFace(card);
+  return div;
+}
+
+function seatLabel(title: string, subtitle?: string): HTMLDivElement {
+  const div = document.createElement('div');
+  div.className = 'seat-label';
+  div.innerHTML = `<b>${title}</b>${subtitle ? `<span>${subtitle}</span>` : ''}`;
+  return div;
+}
+
+function optionFor(fromNorth: boolean, card: Card): MoveOption | undefined {
+  return currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
+}
+
+function renderHand(
+  seat: 'north' | 'south',
+  mask: number,
+  container: HTMLElement,
+  subtitle: string,
+): void {
+  const seatId = seat === 'north' ? '北 · North' : '南 · South';
+  container.replaceChildren(seatLabel(seatId, subtitle));
+
+  const handDiv = document.createElement('div');
+  handDiv.className = 'hand';
+
+  const cards = cardsOf(mask).sort((a, b) => b - a);
+  for (const card of cards) {
+    const option = optionFor(seat === 'north', card);
+    const classes: string[] = [];
+    if (option) classes.push('legal');
+    if (option?.entryLead) classes.push('entry-card');
+    if (option && showHint && option.optimal) classes.push('hint');
+
+    handDiv.append(
+      makeButton(card, classes.join(' '), option ? () => void playCard(seat === 'north', card) : undefined),
+    );
+  }
+  container.append(handDiv);
+}
+
+function renderDefender(seat: 'west' | 'east', playedMask: number, container: HTMLElement): void {
+  const title = seat === 'west' ? '西 · West' : '东 · East';
+  container.replaceChildren(seatLabel(title, '分布未知'));
+
+  const log = document.createElement('div');
+  log.className = 'play-log';
+  const played = cardsOf(playedMask).sort((a, b) => b - a);
+  for (const card of played) log.append(makeStaticCard(card, 'played mini'));
+  container.append(log);
+
+  if (played.length === 0) {
+    const note = document.createElement('span');
+    note.className = 'hidden-note';
+    note.textContent = '牌面隐藏';
+    container.append(note);
+  }
+}
+
+function renderTrick(): void {
+  if (!game) return;
+  trickEl.replaceChildren();
+
+  if (game.trick.length === 0) {
+    const hint = document.createElement('div');
+    hint.className = 'trick-hint';
+    if (game.status === 'success') {
+      hint.innerHTML = '<span>目标达成</span>';
+    } else if (game.status === 'failed') {
+      hint.innerHTML = '<span>本局结束</span>';
+    } else if (game.leader === NORTH) {
+      hint.innerHTML = '<span>北家领出下一墩</span>';
+    } else if (game.leader === SOUTH) {
+      hint.innerHTML = '<span>南家领出</span>';
+    } else {
+      hint.innerHTML = '<span>东西出牌中…</span>';
+    }
+    trickEl.append(hint);
+    return;
+  }
+
+  const bySeat = new Map<number, Card | null>();
+  game.trick.forEach((card, index) => {
+    bySeat.set((game!.leader + index) % 4, card);
+  });
+
+  const order: { seat: number; name: string }[] = [
+    { seat: NORTH, name: 'north' },
+    { seat: SOUTH, name: 'south' },
+    { seat: WEST, name: 'west' },
+    { seat: EAST, name: 'east' },
+  ];
+
+  for (const { seat, name } of order) {
+    const slot = document.createElement('div');
+    slot.className = `trick-slot ${name}`;
+    const card = bySeat.get(seat);
+    if (card == null) {
+      slot.classList.add('empty');
+    } else {
+      slot.append(makeStaticCard(card, 'played'));
+    }
+    trickEl.append(slot);
+  }
+}
+
+function renderStats(): void {
+  if (!problem || !game) return;
+  const view = game.view();
+  const kind = problem.targetKind === 'safe' ? '稳' : '冲';
+  const currentBest = view.status === 'playing' && game.northSouthToPlay
+    ? `${Math.round(view.bestWinRate * 100)}%`
+    : '—';
+
+  const chips = [
+    `目标 <strong>≥ ${view.target}</strong> 墩 · ${kind}`,
+    `已得 <strong>${view.tricksNS}</strong> / ${problem.roundLimit} 墩`,
+    `题目成功率 <strong>${Math.round(problem.successRate * 100)}%</strong>`,
+    `当前最优 <strong>${currentBest}</strong>`,
+    `北进手 <strong>${view.northEntries}</strong>`,
+    `可能分布 <strong>${view.possibleLayouts}</strong>/${problem.layoutCount}`,
+  ].map((text, index) => {
+    const span = document.createElement('span');
+    span.className = `chip${index === 0 ? ' accent' : ''}`;
+    span.innerHTML = text;
+    return span;
+  });
+  statsEl.replaceChildren(...chips);
+}
+
+function renderMessage(): void {
+  if (!game) return;
+  messageEl.className = 'message';
+  if (game.status === 'success') {
+    messageEl.classList.add('success');
+    messageEl.textContent = game.message || '成功！';
+    return;
+  }
+  if (game.status === 'failed') {
+    messageEl.classList.add('failure');
+    const optimal = game.northSouthToPlay
+      ? currentOptions.filter((o) => o.optimal)
+      : [];
+    const hint = optimal.length
+      ? ` 最优牌：${optimal
+          .map((o) => `${o.fromNorth ? '北' : '南'}${labelOf(o.card)}`)
+          .join(' / ')}（成功率 ${Math.round(optimal[0].winRate * 100)}%）。`
+      : '';
+    messageEl.textContent = game.message + hint;
+    return;
+  }
+
+  if (game.canLeadFromNorth) {
+    messageEl.textContent = '南家赢了上一墩：点南家牌继续，或点北家牌领出（消耗 1 个北家进手）。';
+  } else if (game.currentSeat === NORTH) {
+    messageEl.textContent = game.trick.length === 0 ? '北家领出。' : '北家跟牌。';
+  } else if (game.currentSeat === SOUTH) {
+    messageEl.textContent = game.trick.length === 0 ? '南家领出。' : '南家跟牌。';
+  } else {
+    messageEl.textContent = '东西出牌中…';
+  }
+}
+
+function render(): void {
+  if (!problem || !game) return;
+
+  currentOptions = game.status === 'playing' ? game.options() : [];
+
+  if (game.status === 'playing' && game.northSouthToPlay && currentOptions.length === 0) {
+    fileReport('没有合法出牌但牌局仍在进行', new Error('empty options'));
+    return;
+  }
+
+  renderStats();
+  renderHand('north', game.north, northEl, game.leader === NORTH && game.trick.length === 0 ? '领出' : '');
+  renderHand('south', game.south, southEl, game.leader === SOUTH && game.trick.length === 0 ? '领出' : '');
+  renderDefender('west', game.westPlayed, westEl);
+  renderDefender('east', game.eastPlayed, eastEl);
+  renderTrick();
+  renderMessage();
+}
+
+async function playCard(fromNorth: boolean, card: Card): Promise<void> {
+  if (!game || game.status !== 'playing' || busy) return;
+  const option = currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
+  if (!option) return;
+
+  const started = performance.now();
+  busy = true;
+  busyEl.classList.remove('hidden');
+  await nextFrame();
+
+  try {
+    game.play(fromNorth, card);
+  } catch (error) {
+    fileReport('出牌时发生异常', error);
+    return;
+  } finally {
+    busy = false;
+    busyEl.classList.add('hidden');
+  }
+
+  const elapsed = performance.now() - started;
+  if (elapsed > 5000) {
+    fileReport(`本步计算耗时 ${Math.round(elapsed)} ms，可能卡死`, undefined, elapsed);
+    return;
+  }
+
+  render();
+}
+
+function setHint(enabled: boolean): void {
+  showHint = enabled;
+  ($('hint') as HTMLButtonElement).textContent = enabled ? '隐藏提示' : '提示';
+}
+
+async function newProblem(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  busyEl.classList.remove('hidden');
+  await nextFrame();
+
+  const started = performance.now();
+  try {
+    const result = generateProblem();
+    problem = result;
+    game = new Game(result);
+    setHint(false);
+  } catch (error) {
+    fileReport('生成题目失败', error);
+    return;
+  } finally {
+    busy = false;
+    busyEl.classList.add('hidden');
+  }
+
+  if (performance.now() - started > 8000) {
+    fileReport('生成题目耗时过长', undefined, performance.now() - started);
+    return;
+  }
+
+  render();
+}
+
+function retryProblem(): void {
+  if (!problem || busy) return;
+  const current = problem;
+  busy = true;
+  busyEl.classList.remove('hidden');
+  requestAnimationFrame(() => {
+    game = new Game(current);
+    setHint(false);
+    busy = false;
+    busyEl.classList.add('hidden');
+    render();
+  });
+}
+
+function fileReport(reason: string, error?: unknown, elapsedMs?: number): void {
+  const lines: string[] = [];
+  lines.push('SuitLab 错误报告');
+  lines.push(`时间: ${new Date().toISOString()}`);
+  lines.push(`原因: ${reason}`);
+  if (elapsedMs !== undefined) lines.push(`耗时: ${Math.round(elapsedMs)} ms`);
+  if (problem) {
+    lines.push('');
+    lines.push('题目:');
+    lines.push(`  北家: ${handText(problem.north)}`);
+    lines.push(`  南家: ${handText(problem.south)}`);
+    lines.push(`  南北张数: ${countOf(problem.north)}+${countOf(problem.south)}`);
+    lines.push(`  目标: ${problem.target} (${problem.targetKind})`);
+    lines.push(`  北家进手: ${problem.northEntries}`);
+    lines.push(`  轮数上限: ${problem.roundLimit}`);
+    lines.push(`  分布数: ${problem.layoutCount}`);
+  }
+  if (game) {
+    lines.push('');
+    lines.push('状态:');
+    lines.push(`  status=${game.status}`);
+    lines.push(`  tricksNS=${game.tricksNS}, tricksPlayed=${game.tricksPlayed}`);
+    lines.push(`  leader=${SEAT_LABELS[game.leader]}`);
+    lines.push(`  trick=${JSON.stringify(game.trick)}`);
+    lines.push(`  possible=${game.possible.length}`);
+    lines.push(`  northEntries=${game.northEntries}`);
+    lines.push(`  message=${game.message}`);
+    try {
+      lines.push('');
+      lines.push('视图:');
+      lines.push(JSON.stringify(game.view(), null, 2));
+    } catch {
+      lines.push('  (view() 失败)');
+    }
+  }
+  if (error instanceof Error) {
+    lines.push('');
+    lines.push('错误:');
+    lines.push(error.stack ?? error.message);
+  } else if (error !== undefined) {
+    lines.push('');
+    lines.push(`错误: ${String(error)}`);
+  }
+
+  const text = lines.join('\n');
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  reportDownloadEl.href = URL.createObjectURL(blob);
+  reportDownloadEl.download = `suitlab-report-${Date.now()}.txt`;
+  reportReasonEl.textContent = reason;
+  reportBodyEl.textContent = text;
+  reportEl.classList.remove('hidden');
+}
+
+$('new').addEventListener('click', () => void newProblem());
+$('retry').addEventListener('click', retryProblem);
+$('hint').addEventListener('click', () => {
+  setHint(!showHint);
+  render();
+});
+$('report-close').addEventListener('click', () => reportEl.classList.add('hidden'));
+
+window.addEventListener('error', (event) => {
+  fileReport('未捕获的运行时错误', event.error ?? event.message);
+});
+
+void newProblem();

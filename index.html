@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SuitLab · 单套做墩训练</title>
+    <meta name="description" content="单花色、隐藏东西分布的概率打法训练器" />
+  </head>
+  <body>
+    <main id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">♠</span>
+          <div>
+            <h1>SuitLab</h1>
+            <p>单套做墩训练 · 东西分布未知</p>
+          </div>
+        </div>
+        <div class="stats" id="stats"></div>
+      </header>
+
+      <section class="table" aria-label="牌桌">
+        <div class="seat north" id="north"></div>
+        <div class="seat west" id="west"></div>
+        <div class="trick" id="trick"></div>
+        <div class="seat east" id="east"></div>
+        <div class="seat south" id="south"></div>
+      </section>
+
+      <footer class="controls">
+        <div class="buttons">
+          <button id="new" class="primary">新题</button>
+          <button id="retry">重来本题</button>
+          <button id="hint">提示</button>
+        </div>
+        <p id="message" class="message"></p>
+      </footer>
+    </main>
+
+    <div id="busy" class="busy hidden" role="status" aria-live="polite">
+      <div class="spinner"></div>
+      <p>正在计算最佳打法…</p>
+    </div>
+
+    <div id="report" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h2>出错了</h2>
+        <p id="report-reason"></p>
+        <pre id="report-body"></pre>
+        <div class="modal-actions">
+          <a id="report-download" class="primary" download>下载报告</a>
+          <button id="report-close">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
