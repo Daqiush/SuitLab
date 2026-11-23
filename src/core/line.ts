@@ -314,8 +314,7 @@ export class LineSolver {
     // Exact adversarial tie-break when the equal-card choices are enumerable:
     // the defence assigns every layout to one of its double-dummy optimal
     // cards, minimising the declarer's total value over the resulting
-    // partition. This is what keeps an honour (QJ9) from being wasted on a
-    // harmless 9 and leaking the position.
+    // partition. Beyond the cap we fall back to the deterministic low card.
     const combinations = options.reduce((product, list) => product * Math.max(1, list.length), 1);
     if (combinations <= 512) {
       const cache = new Map<string, number>();
