@@ -287,15 +287,36 @@ export function problemFromHands(
   south: number,
   northEntries = 1,
   openingLeader?: Seat,
+  wantedTarget?: number,
 ): Problem | null {
   if (countOf(north | south) > 13) return null;
   const leader: Seat = openingLeader ?? (Math.random() < 0.5 ? NORTH : SOUTH);
   const analysis = analyse(north, south, northEntries, leader);
   if (analysis.roundLimit <= 1) return null;
+
+  if (wantedTarget !== undefined) {
+    // An explicit goal is honoured as typed: no triviality filter.
+    const target = Math.max(1, Math.min(analysis.roundLimit, Math.trunc(wantedTarget)));
+    if ((analysis.coverage[target] ?? 0) <= 0) return null;
+    return toProblem(north, south, northEntries, leader, analysis, target);
+  }
+
   const target = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
   if (target === 0) return null;
   if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
   return toProblem(north, south, northEntries, leader, analysis, target);
+}
+
+/** Highest goal this holding can still reach, for UI hints. */
+export function bestTargetFor(
+  north: number,
+  south: number,
+  northEntries = 1,
+  openingLeader?: Seat,
+): number {
+  const leader: Seat = openingLeader ?? (Math.random() < 0.5 ? NORTH : SOUTH);
+  const analysis = analyse(north, south, northEntries, leader);
+  return Math.max(0, ...analysis.valuesByMove.map((values) => Math.max(0, ...values)));
 }
 
 export function createProblem(rng: Rng = Math.random): Problem | null {

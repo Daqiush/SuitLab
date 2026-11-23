@@ -31,6 +31,7 @@ const dealFormEl = $<HTMLFormElement>('deal-form');
 const inputNorthEl = $<HTMLInputElement>('input-north');
 const inputSouthEl = $<HTMLInputElement>('input-south');
 const inputEntriesEl = $<HTMLInputElement>('input-entries');
+const inputTargetEl = $<HTMLInputElement>('input-target');
 
 let problem: Problem | null = null;
 let game: Game | null = null;
@@ -410,7 +411,15 @@ function problemFromQuery(): { problem: Problem | null; requested: boolean } {
     const entries = parseEntries(query.get('entries') ?? '1', 1);
     const leaderParam = query.get('leader');
     const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
-    const problem = problemFromHands(hand(n), hand(s), entries, leader);
+    const targetParam = query.get('target');
+    const wanted = targetParam === null ? undefined : Number(targetParam);
+    const problem = problemFromHands(
+      hand(n),
+      hand(s),
+      entries,
+      leader,
+      wanted !== undefined && Number.isFinite(wanted) ? wanted : undefined,
+    );
     return { problem, requested: true };
   } catch {
     return { problem: null, requested: true };
@@ -424,6 +433,7 @@ function syncDealInputs(): void {
   inputNorthEl.value = handText(problem.north);
   inputSouthEl.value = handText(problem.south);
   inputEntriesEl.value = formatEntries(problem.northEntries);
+  inputTargetEl.value = String(problem.target);
 }
 
 function syncUrl(fixed: boolean): void {
@@ -432,6 +442,7 @@ function syncUrl(fixed: boolean): void {
     url.searchParams.set('n', handText(problem.north));
     url.searchParams.set('s', handText(problem.south));
     url.searchParams.set('entries', formatEntries(problem.northEntries));
+    url.searchParams.set('target', String(problem.target));
     url.searchParams.set('leader', problem.openingLeader === NORTH ? 'n' : 's');
   } else {
     url.search = '';
@@ -467,9 +478,20 @@ async function applyFixedDeal(): Promise<void> {
     const entries = parseEntries(inputEntriesEl.value, 1);
     const leaderParam = new URLSearchParams(window.location.search).get('leader');
     const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
-    const built = problemFromHands(north, south, entries, leader);
+    const targetText = inputTargetEl.value.trim();
+    const wantedTarget =
+      targetText === '' || /^(auto|自动)$/i.test(targetText)
+        ? undefined
+        : Number(targetText);
+    if (wantedTarget !== undefined && !Number.isFinite(wantedTarget)) {
+      messageEl.textContent = '目标墩数要填数字，留空则自动选择。';
+      return;
+    }
+    const built = problemFromHands(north, south, entries, leader, wantedTarget);
     if (!built) {
-      messageEl.textContent = '这个牌型太普通（会退化成必然打成或必失），换一组试试。';
+      messageEl.textContent = wantedTarget === undefined
+        ? '这个牌型太普通（会退化成必然打成或必失），换一组试试。'
+        : `这个目标无法达成或牌型无解，试试更低的墩数。`;
       return;
     }
     problem = built;
