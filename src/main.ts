@@ -227,7 +227,7 @@ function renderStats(): void {
   if (!problem || !game) return;
   const view = game.view();
   const currentBest = view.status === 'playing' && game.northSouthToPlay
-    ? `${Math.round(view.bestWinRate * 100)}%`
+    ? formatRate(view.bestWinRate)
     : '—';
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
@@ -236,7 +236,7 @@ function renderStats(): void {
   ];
 
   if (statVisibility.rate) {
-    stats.push({ key: '题目成功率', value: `${Math.round(problem.successRate * 100)}%` });
+    stats.push({ key: '题目成功率', value: formatRate(problem.successRate) });
   }
   if (statVisibility.best) {
     stats.push({ key: '当前最优', value: currentBest });
@@ -269,11 +269,14 @@ function renderStats(): void {
   );
 }
 
+/** Success rates are shown with two decimals. */
+function formatRate(rate: number): string {
+  return `${(rate * 100).toFixed(2)}%`;
+}
+
 function deviationText(deviation: { rate: number; bestRate: number } | null): string {
   if (!deviation) return '';
-  const rate = Math.round(deviation.rate * 100);
-  const best = Math.round(deviation.bestRate * 100);
-  return `成功率 ${rate}%，最优为 ${best}%。`;
+  return `成功率 ${formatRate(deviation.rate)}，最优为 ${formatRate(deviation.bestRate)}。`;
 }
 
 function renderMessage(): void {
@@ -315,7 +318,7 @@ function renderMessage(): void {
 function renderMasthead(): void {
   if (!problem) return;
   dealNoEl.textContent = String(dealIndex).padStart(3, '0');
-  const rate = statVisibility.rate ? ` · 首攻 ${Math.round(problem.successRate * 100)}%` : '';
+  const rate = statVisibility.rate ? ` · 首攻 ${formatRate(problem.successRate)}` : '';
   dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
