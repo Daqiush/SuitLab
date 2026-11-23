@@ -1,0 +1,14 @@
+# Batch and PowerShell launchers must keep Windows line endings.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell launchers must keep Unix line endings.
+*.sh text eol=lf
+
+# Text sources
+*.ts text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.json text eol=lf
