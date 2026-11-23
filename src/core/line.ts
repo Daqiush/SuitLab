@@ -310,21 +310,63 @@ export class LineSolver {
   private defenderValue(belief: number[], state: LineState, seat: Seat): number {
     const options = belief.map((index) => this.defenderOptions(index, state, seat));
 
-    // Among the double-dummy optimal cards the defender plays the lowest one
-    // (a deterministic, reproducible convention). A full adversarial choice
-    // over the equal cards is still to do: choosing the card that hides the
-    // most information needs a min over belief partitions, not a per-layout
-    // pick, otherwise the declarer gains instead of losing.
-    const groups = new Map<string, number[]>();
+    // Exact adversarial tie-break when the equal-card choices are enumerable:
+    // the defence assigns every layout to one of its double-dummy optimal
+    // cards, minimising the declarer's total value over the resulting
+    // partition. This is what keeps an honour (QJ9) from being wasted on a
+    // harmless 9 and leaking the position.
+    const combinations = options.reduce((product, list) => product * Math.max(1, list.length), 1);
+    if (combinations <= 512) {
+      const cache = new Map<string, number>();
+      const assignment: (Card | null)[] = new Array(belief.length).fill(null);
+      let worst = Infinity;
+
+      const walk = (i: number): void => {
+        if (i === belief.length) {
+          const groups = new Map<string, number[]>();
+          for (let j = 0; j < belief.length; j++) {
+            const key = assignment[j] === null ? 'x' : String(assignment[j]);
+            const list = groups.get(key);
+            if (list) list.push(belief[j]);
+            else groups.set(key, [belief[j]]);
+          }
+          let sum = 0;
+          for (const [key, indices] of groups) {
+            const cacheKey = `${key}:${indices.join(',')}`;
+            let value = cache.get(cacheKey);
+            if (value === undefined) {
+              value = this.search(
+                indices,
+                this.push(state, seat, key === 'x' ? null : Number(key)),
+              );
+              cache.set(cacheKey, value);
+            }
+            sum += value;
+            if (sum >= worst) return; // prune this assignment
+          }
+          if (sum < worst) worst = sum;
+          return;
+        }
+        for (const card of options[i]) {
+          assignment[i] = card;
+          walk(i + 1);
+        }
+      };
+      walk(0);
+      if (Number.isFinite(worst)) return worst;
+    }
+
+    // Fallback: deterministic "play low" among the equal cards.
+    const fallback = new Map<string, number[]>();
     belief.forEach((index, i) => {
       const card = options[i][0] ?? null;
       const k = card === null ? 'x' : String(card);
-      const list = groups.get(k);
+      const list = fallback.get(k);
       if (list) list.push(index);
-      else groups.set(k, [index]);
+      else fallback.set(k, [index]);
     });
     let sum = 0;
-    for (const [k, indices] of groups) {
+    for (const [k, indices] of fallback) {
       const card = k === 'x' ? null : Number(k);
       sum += this.search(indices, this.push(state, seat, card));
     }
