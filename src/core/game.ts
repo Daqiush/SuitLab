@@ -26,7 +26,7 @@ import {
   isNorthSouthSeat,
 } from './dd';
 import { Problem } from './problem';
-import { LineSolver, layoutWeights } from './line';
+import { LineSolver, LineState, layoutWeights } from './line';
 
 export type GameStatus = 'playing' | 'success' | 'failed';
 
@@ -301,32 +301,44 @@ export class Game {
       return;
     }
 
+    const ctx = this.contextFor(fromNorth, option.entryLead, option.freeLeadFromSouth, card);
+    const afterState: LineState = {
+      south: ctx.south,
+      north: ctx.north,
+      westPlayed: this.westPlayed,
+      eastPlayed: this.eastPlayed,
+      leader: ctx.leader,
+      trick: ctx.trick,
+      entries: ctx.entries,
+      tricksNS: this.tricksNS,
+    };
+    const winning = this.line.successSet(this.possible, afterState);
+
     if (option.wins < bestWins) {
-      // Record the slip and play on: the deal is pinned to a layout that
-      // refutes this line, and the verdict is given after the last trick.
+      // Record the slip and play on: the deal is pinned to a layout that this
+      // line cannot win, and the verdict is given after the last trick.
       if (!this.deviation) {
         this.deviation = {
           rate: option.winRate,
           bestRate: bestWins / Math.max(option.total, 1),
         };
       }
-      const refutation = this.losingLayoutFor(
-        fromNorth,
-        option.entryLead,
-        option.freeLeadFromSouth,
-        card,
-        this.possible,
-      );
-      if (refutation != null) this.refutation = refutation;
+      const losers = this.possible.filter((index) => !winning.includes(index));
+      if (losers.length > 0) {
+        this.refutation = losers[Math.floor(Math.random() * losers.length)];
+      } else {
+        const fallback = this.losingLayoutFor(
+          fromNorth,
+          option.entryLead,
+          option.freeLeadFromSouth,
+          card,
+          this.possible,
+        );
+        if (fallback != null) this.refutation = fallback;
+      }
     } else {
-      // Keep only the layouts where this move still reaches the target.
-      this.possible = this.layoutsWhereNsMoveWins(
-        fromNorth,
-        option.entryLead,
-        option.freeLeadFromSouth,
-        card,
-        this.possible,
-      );
+      // Cooperate: only the layouts this line actually wins stay possible.
+      this.possible = winning.length > 0 ? winning : this.possible;
     }
     if (this.refutation != null) this.possible = [this.refutation];
 

@@ -132,6 +132,82 @@ export class LineSolver {
     return this.search(list, state) / total;
   }
 
+  /**
+   * Layouts in `belief` that the optimal policy wins from this position.
+   * This is what decides whether the hidden distribution cooperates (the
+   * chosen line wins that layout) or betrays (it does not).
+   */
+  successSet(belief: readonly number[], state: LineState): number[] {
+    return this.winSet(belief.slice(), state);
+  }
+
+  private readonly winMemo = new Map<string, number[]>();
+
+  private winSet(belief: number[], state: LineState): number[] {
+    if (belief.length === 0) return [];
+    if (state.tricksNS >= this.target) return belief;
+    if (state.trick.length === 4) return this.winSet(belief, this.finishTrick(state));
+    if (state.trick.length === 0 && state.south === 0 && state.north === 0) return [];
+
+    const normalised = this.normaliseLead(state);
+    const key = `w${this.key(belief, normalised)}`;
+    const cached = this.winMemo.get(key);
+    if (cached) return cached;
+
+    const seat = ((normalised.leader + normalised.trick.length) % 4) as Seat;
+    let result: number[];
+
+    if (isNorthSouthSeat(seat)) {
+      const hand = seat === NORTH ? normalised.north : normalised.south;
+      let bestValue = -1;
+      let bestState: LineState | null = null;
+      const consider = (candidate: LineState) => {
+        const value = this.search(belief, candidate);
+        if (value > bestValue) {
+          bestValue = value;
+          bestState = candidate;
+        }
+      };
+
+      if (hand === 0) consider(this.push(normalised, seat, null));
+      else for (const card of cardsOf(hand)) consider(this.push(normalised, seat, card));
+
+      if (
+        normalised.trick.length === 0 &&
+        normalised.leader === SOUTH &&
+        normalised.entries > 0 &&
+        normalised.north !== 0
+      ) {
+        for (const card of cardsOf(normalised.north)) consider(this.entryLead(normalised, card));
+      }
+      if (normalised.trick.length === 0 && normalised.leader === NORTH && normalised.south !== 0) {
+        for (const card of cardsOf(normalised.south)) {
+          consider(this.push({ ...normalised, leader: SOUTH }, SOUTH, card));
+        }
+      }
+
+      result = bestState ? this.winSet(belief, bestState as LineState) : [];
+    } else {
+      const groups = new Map<string, number[]>();
+      for (const index of belief) {
+        const card = this.defenderOptions(index, normalised, seat)[0] ?? null;
+        const groupKey = card === null ? 'x' : String(card);
+        const list = groups.get(groupKey);
+        if (list) list.push(index);
+        else groups.set(groupKey, [index]);
+      }
+      result = [];
+      for (const [groupKey, indices] of groups) {
+        const card = groupKey === 'x' ? null : Number(groupKey);
+        result.push(...this.winSet(indices, this.push(normalised, seat, card)));
+      }
+    }
+
+    if (this.winMemo.size > 200_000) this.winMemo.clear();
+    this.winMemo.set(key, result);
+    return result;
+  }
+
   /** Probability of each legal opening lead (for the opening leader's side). */
   openingMoves(): LineMoveValue[] {
     const belief = this.layouts.map((_, i) => i);
