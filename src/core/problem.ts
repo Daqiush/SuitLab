@@ -13,6 +13,26 @@
 
 import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
 import { DoubleDummySolver, Hands, NORTH, SOUTH, Seat, solveTricks } from './dd';
+import { LineSolver, layoutWeights } from './line';
+
+/** Honest probability that the best line takes `target` tricks. */
+function lineRate(
+  layouts: readonly Hands[],
+  north: number,
+  south: number,
+  northEntries: number,
+  openingLeader: Seat,
+  target: number,
+): number {
+  return new LineSolver(
+    layouts,
+    layoutWeights(north, south, layouts),
+    target,
+    northEntries,
+    'low',
+    openingLeader,
+  ).probability();
+}
 
 export type TargetKind = 'push' | 'safe';
 
@@ -260,8 +280,8 @@ function toProblem(
   openingLeader: Seat,
   analysis: Analysis,
   target: number,
+  successRate: number,
 ): Problem | null {
-  const successRate = analysis.coverage[target] ?? 0;
   if (target <= 0 || successRate <= 0) return null;
   return {
     north,
@@ -297,14 +317,24 @@ export function problemFromHands(
   if (wantedTarget !== undefined) {
     // An explicit goal is honoured as typed: no triviality filter.
     const target = Math.max(1, Math.min(analysis.roundLimit, Math.trunc(wantedTarget)));
-    if ((analysis.coverage[target] ?? 0) <= 0) return null;
-    return toProblem(north, south, northEntries, leader, analysis, target);
+    const rate = lineRate(analysis.layouts, north, south, northEntries, leader, target);
+    return toProblem(north, south, northEntries, leader, analysis, target, rate);
   }
 
-  const target = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
-  if (target === 0) return null;
-  if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
-  return toProblem(north, south, northEntries, leader, analysis, target);
+  const top = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
+  if (top === 0) return null;
+  for (let target = top; target >= 2; target--) {
+    if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) continue;
+    const rate = lineRate(analysis.layouts, north, south, northEntries, leader, target);
+    if (rate >= MIN_TOP_RATE) {
+      return toProblem(north, south, northEntries, leader, analysis, target, rate);
+    }
+  }
+  return null;
+}
+
+function layoutsOf(analysis: Analysis): Hands[] {
+  return analysis.layouts;
 }
 
 /** Highest goal this holding can still reach, for UI hints. */
@@ -340,20 +370,17 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
   const topTarget = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
   if (topTarget === 0) return null;
 
-  // Mostly aim for the highest goal that still has a real chance; sometimes
-  // pick a fully safe goal when it actually contains a wrong line to avoid.
-  let target = topTarget;
-  if (
-    safeTarget >= 2 &&
-    rng() < 0.3 &&
-    !isTrivialTarget(safeTarget, analysis.valuesByMove, analysis.layouts.length)
-  ) {
-    target = safeTarget;
+  // Score the candidate goals with the honest line solver: the highest one
+  // that still clears the floor wins.
+  const start = rng() < 0.3 && safeTarget >= 2 ? Math.max(safeTarget, topTarget) : topTarget;
+  for (let target = start; target >= 2; target--) {
+    if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) continue;
+    const rate = lineRate(analysis.layouts, north, south, northEntries, openingLeader, target);
+    if (rate >= MIN_TOP_RATE) {
+      return toProblem(north, south, northEntries, openingLeader, analysis, target, rate);
+    }
   }
-
-  if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
-
-  return toProblem(north, south, northEntries, openingLeader, analysis, target);
+  return null;
 }
 
 /** Retry until a usable problem is produced. */

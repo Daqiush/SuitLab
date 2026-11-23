@@ -123,6 +123,15 @@ export class LineSolver {
     return value / this.total;
   }
 
+  /** Honest success probability from a belief set and a position (game hook). */
+  probabilityFor(belief: readonly number[], state: LineState): number {
+    if (belief.length === 0) return 0;
+    const list = belief.slice();
+    const total = this.weightOf(list);
+    if (total === 0) return 0;
+    return this.search(list, state) / total;
+  }
+
   /** Probability of each legal opening lead (for the opening leader's side). */
   openingMoves(): LineMoveValue[] {
     const belief = this.layouts.map((_, i) => i);

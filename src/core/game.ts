@@ -26,6 +26,7 @@ import {
   isNorthSouthSeat,
 } from './dd';
 import { Problem } from './problem';
+import { LineSolver, layoutWeights } from './line';
 
 export type GameStatus = 'playing' | 'success' | 'failed';
 
@@ -400,6 +401,23 @@ export class Game {
     };
   }
 
+  /** Honest line solver (created lazily, shared memo across decisions). */
+  private lineSolver: LineSolver | null = null;
+
+  private get line(): LineSolver {
+    if (!this.lineSolver) {
+      this.lineSolver = new LineSolver(
+        this.problem.layouts,
+        layoutWeights(this.problem.north, this.problem.south, this.problem.layouts),
+        this.problem.target,
+        this.problem.northEntries,
+        'low',
+        this.problem.openingLeader,
+      );
+    }
+    return this.lineSolver;
+  }
+
   private evaluateNsMove(
     fromNorth: boolean,
     entryLead: boolean,
@@ -407,11 +425,20 @@ export class Game {
     card: Card,
   ): { wins: number; total: number } {
     const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
-    let wins = 0;
-    for (const layoutIndex of this.possible) {
-      if (this.nsMoveWins(layoutIndex, ctx)) wins++;
-    }
-    return { wins, total: this.possible.length };
+    const probability = this.line.probabilityFor(this.possible, {
+      south: ctx.south,
+      north: ctx.north,
+      westPlayed: this.westPlayed,
+      eastPlayed: this.eastPlayed,
+      leader: ctx.leader,
+      trick: ctx.trick,
+      entries: ctx.entries,
+      tricksNS: this.tricksNS,
+    });
+    // `wins` / `total` keep the old shape: wins is the weighted success
+    // count scaled to the belief size, so rates stay comparable.
+    const total = Math.max(this.possible.length, 1);
+    return { wins: probability * total, total };
   }
 
   private nsMoveWins(layoutIndex: number, ctx: MoveContext): boolean {

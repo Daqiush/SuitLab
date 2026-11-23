@@ -296,9 +296,9 @@ function renderMessage(): void {
   }
 
   if (game.canLeadFromNorth) {
-    messageEl.textContent = '南家领出：点南家牌，或点北家牌领出（消耗 1 个进手）。';
+    messageEl.textContent = '南家领出。';
   } else if (game.canLeadFromSouth) {
-    messageEl.textContent = '北家领出：点北家牌，或点南家牌领出（南家进手无限，免费）。';
+    messageEl.textContent = '北家领出。';
   } else if (game.currentSeat === NORTH) {
     messageEl.textContent = game.trick.length === 0 ? '北家领出。' : '北家跟牌。';
   } else if (game.currentSeat === SOUTH) {
@@ -427,6 +427,8 @@ function problemFromQuery(): { problem: Problem | null; requested: boolean } {
 }
 
 const queryDeal = problemFromQuery();
+/** The URL/form deal is used once; "新题" then deals at random. */
+let pendingInitialDeal: Problem | null = queryDeal.problem;
 
 function syncDealInputs(): void {
   if (!problem) return;
@@ -519,7 +521,9 @@ async function newProblem(): Promise<void> {
 
   const started = performance.now();
   try {
-    const result = queryDeal.problem ?? generateProblem();
+    const result = pendingInitialDeal ?? generateProblem();
+    const fromQuery = pendingInitialDeal != null;
+    pendingInitialDeal = null;
     problem = result;
     game = new Game(result);
     dealIndex += 1;
@@ -527,7 +531,7 @@ async function newProblem(): Promise<void> {
     dealAnimating = true;
     resetTrickAnimation();
     syncDealInputs();
-    syncUrl(queryDeal.problem != null);
+    syncUrl(fromQuery);
     if (queryDeal.requested && !queryDeal.problem) {
       messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
     }
