@@ -56,6 +56,8 @@ export interface GameView {
   status: GameStatus;
   message: string;
   bestWinRate: number;
+  /** Set when the player left the best line (rate vs best rate). */
+  deviation: { rate: number; bestRate: number } | null;
 }
 
 interface MoveContext {
@@ -86,6 +88,9 @@ export class Game {
   /** Layout pinned by the engine after a suboptimal North/South card. */
   refutation: number | null = null;
 
+  /** First suboptimal card played: its rate versus the best rate. */
+  deviation: { rate: number; bestRate: number } | null = null;
+
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
    * distribution) has several equally good choices, one is picked at random
@@ -104,6 +109,7 @@ export class Game {
     this.north = problem.north;
     this.south = problem.south;
     this.northEntries = problem.northEntries;
+    this.leader = problem.openingLeader;
     this.possible = problem.layouts.map((_, i) => i);
   }
 
@@ -113,7 +119,7 @@ export class Game {
     this.south = this.problem.south;
     this.eastPlayed = 0;
     this.westPlayed = 0;
-    this.leader = SOUTH;
+    this.leader = this.problem.openingLeader;
     this.trick = [];
     this.tricksNS = 0;
     this.tricksPlayed = 0;
@@ -122,6 +128,7 @@ export class Game {
     this.status = 'playing';
     this.message = '';
     this.refutation = null;
+    this.deviation = null;
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -180,7 +187,6 @@ export class Game {
       this.status === 'playing' &&
       this.trick.length === 0 &&
       this.leader === SOUTH &&
-      this.tricksPlayed > 0 &&
       this.northEntries > 0 &&
       countOf(this.north) > 0
     );
@@ -237,17 +243,31 @@ export class Game {
     }
 
     if (option.wins < bestWins) {
-      this.refutation = this.losingLayoutFor(fromNorth, option.entryLead, card, this.possible);
-      this.status = 'failed';
-      this.message =
-        `这手牌不是当前最优：成功率 ${(option.winRate * 100).toFixed(0)}%，` +
-        `最优为 ${((bestWins / Math.max(option.total, 1)) * 100).toFixed(0)}%。` +
-        '防守方可以击穿目标。';
-      return;
+      // Record the slip and play on: the deal is pinned to a layout that
+      // refutes this line, and the verdict is given after the last trick.
+      if (!this.deviation) {
+        this.deviation = {
+          rate: option.winRate,
+          bestRate: bestWins / Math.max(option.total, 1),
+        };
+      }
+      const refutation = this.losingLayoutFor(
+        fromNorth,
+        option.entryLead,
+        card,
+        this.possible,
+      );
+      if (refutation != null) this.refutation = refutation;
+    } else {
+      // Keep only the layouts where this move still reaches the target.
+      this.possible = this.layoutsWhereNsMoveWins(
+        fromNorth,
+        option.entryLead,
+        card,
+        this.possible,
+      );
     }
-
-    // Keep only the layouts where this move still reaches the target.
-    this.possible = this.layoutsWhereNsMoveWins(fromNorth, option.entryLead, card, this.possible);
+    if (this.refutation != null) this.possible = [this.refutation];
 
     if (option.entryLead) {
       this.leader = NORTH;
@@ -323,6 +343,7 @@ export class Game {
       status: this.status,
       message: this.message,
       bestWinRate,
+      deviation: this.deviation,
     };
   }
 
@@ -531,12 +552,12 @@ export class Game {
     if (this.trick.length > 0) return;
     if (this.tricksNS >= this.problem.target) {
       this.status = 'success';
-      this.message = `完成 ${this.tricksNS} 墩，达到目标 ${this.problem.target} 墩。`;
+      this.message = '';
       return;
     }
     if (this.north === 0 && this.south === 0) {
       this.status = 'failed';
-      this.message = `牌打完了，只拿到 ${this.tricksNS} 墩，未达到目标 ${this.problem.target} 墩。`;
+      this.message = '';
     }
   }
 }

@@ -2,7 +2,7 @@ import './style.css';
 import { Card, cardsOf, countOf, hand, handText, labelOf } from './core/cards';
 import { Game, MoveOption } from './core/game';
 import { EAST, NORTH, SEAT_LABELS, SOUTH, WEST } from './core/dd';
-import { Problem, generateProblem, problemFromHands } from './core/problem';
+import { Problem, formatEntries, generateProblem, parseEntries, problemFromHands } from './core/problem';
 
 const SUIT = '♠';
 
@@ -242,7 +242,7 @@ function renderStats(): void {
   }
 
   stats.push(
-    { key: '北家进手', value: `${view.northEntries}` },
+    { key: '北家进手', value: formatEntries(view.northEntries) },
     { key: '可能分布', value: `${view.possibleLayouts}`, unit: `/ ${problem.layoutCount}` },
   );
 
@@ -268,30 +268,34 @@ function renderStats(): void {
   );
 }
 
+function deviationText(deviation: { rate: number; bestRate: number } | null): string {
+  if (!deviation) return '';
+  const rate = Math.round(deviation.rate * 100);
+  const best = Math.round(deviation.bestRate * 100);
+  return `成功率 ${rate}%，最优为 ${best}%。`;
+}
+
 function renderMessage(): void {
   if (!game) return;
   messageEl.className = 'message';
   if (game.status === 'success') {
     messageEl.classList.add('success');
-    messageEl.innerHTML = `<span class="stamp">达标</span>${game.message || '目标达成。'}`;
+    messageEl.innerHTML = '<span class="stamp">达标</span>';
     return;
   }
   if (game.status === 'failed') {
     messageEl.classList.add('failure');
-    const optimal = game.northSouthToPlay
-      ? currentOptions.filter((o) => o.optimal)
-      : [];
-    const hint = optimal.length
-      ? ` 最优牌：${optimal
-          .map((o) => `${o.fromNorth ? '北' : '南'}${labelOf(o.card)}`)
-          .join(' / ')}（成功率 ${Math.round(optimal[0].winRate * 100)}%）。`
-      : '';
-    messageEl.innerHTML = `<span class="stamp">未完成</span>${game.message}${hint}`;
+    messageEl.innerHTML = `<span class="stamp">未达标</span>${deviationText(game.deviation)}`;
+    return;
+  }
+  if (game.deviation) {
+    messageEl.classList.add('failure');
+    messageEl.textContent = deviationText(game.deviation);
     return;
   }
 
   if (game.canLeadFromNorth) {
-    messageEl.textContent = '南家赢了上一墩：点南家牌继续，或点北家牌领出（消耗 1 个北家进手）。';
+    messageEl.textContent = '南家领出：点南家牌，或点北家牌领出（消耗 1 个进手）。';
   } else if (game.currentSeat === NORTH) {
     messageEl.textContent = game.trick.length === 0 ? '北家领出。' : '北家跟牌。';
   } else if (game.currentSeat === SOUTH) {
@@ -400,8 +404,11 @@ function problemFromQuery(): { problem: Problem | null; requested: boolean } {
   const s = query.get('s');
   if (!n || !s) return { problem: null, requested: false };
   try {
-    const entries = Number(query.get('entries') ?? '1');
-    const problem = problemFromHands(hand(n), hand(s), Number.isFinite(entries) ? entries : 1);
+    const query = new URLSearchParams(window.location.search);
+    const entries = parseEntries(query.get('entries') ?? '1', 1);
+    const leaderParam = query.get('leader');
+    const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
+    const problem = problemFromHands(hand(n), hand(s), entries, leader);
     return { problem, requested: true };
   } catch {
     return { problem: null, requested: true };
@@ -414,7 +421,7 @@ function syncDealInputs(): void {
   if (!problem) return;
   inputNorthEl.value = handText(problem.north);
   inputSouthEl.value = handText(problem.south);
-  inputEntriesEl.value = String(problem.northEntries);
+  inputEntriesEl.value = formatEntries(problem.northEntries);
 }
 
 function syncUrl(fixed: boolean): void {
@@ -422,7 +429,8 @@ function syncUrl(fixed: boolean): void {
   if (fixed && problem) {
     url.searchParams.set('n', handText(problem.north));
     url.searchParams.set('s', handText(problem.south));
-    url.searchParams.set('entries', String(problem.northEntries));
+    url.searchParams.set('entries', formatEntries(problem.northEntries));
+    url.searchParams.set('leader', problem.openingLeader === NORTH ? 'n' : 's');
   } else {
     url.search = '';
   }
@@ -454,9 +462,10 @@ async function applyFixedDeal(): Promise<void> {
       messageEl.textContent = '南北两家不能有同一张牌。';
       return;
     }
-    const entriesRaw = Number(inputEntriesEl.value);
-    const entries = Number.isFinite(entriesRaw) ? Math.max(0, Math.min(4, Math.trunc(entriesRaw))) : 1;
-    const built = problemFromHands(north, south, entries);
+    const entries = parseEntries(inputEntriesEl.value, 1);
+    const leaderParam = new URLSearchParams(window.location.search).get('leader');
+    const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
+    const built = problemFromHands(north, south, entries, leader);
     if (!built) {
       messageEl.textContent = '这个牌型太普通（会退化成必然打成或必失），换一组试试。';
       return;

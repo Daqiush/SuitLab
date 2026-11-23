@@ -12,7 +12,7 @@
  */
 
 import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
-import { DoubleDummySolver, Hands, SOUTH, Seat, solveTricks } from './dd';
+import { DoubleDummySolver, Hands, NORTH, SOUTH, Seat, solveTricks } from './dd';
 
 export type TargetKind = 'push' | 'safe';
 
@@ -20,6 +20,8 @@ export interface Problem {
   north: number;
   south: number;
   northEntries: number;
+  /** North or South leads the first trick (chosen at random when dealing). */
+  openingLeader: Seat;
   roundLimit: number;
   target: number;
   targetKind: TargetKind;
@@ -97,25 +99,35 @@ function firstMoveAnalysis(
   south: number,
   northEntries: number,
   layouts: readonly Hands[],
+  leader: Seat,
 ): { coverage: number[]; valuesByMove: number[][] } {
   const solver = new DoubleDummySolver();
   const valuesByMove: number[][] = [];
 
-  const addMove = (card: Card) => {
-    const south2 = south & ~(1 << card);
+  const addMove = (fromNorth: boolean, card: Card, entryLead: boolean) => {
+    const south2 = fromNorth && !entryLead ? south : entryLead ? south : south & ~(1 << card);
+    const north2 = fromNorth ? north & ~(1 << card) : north;
     const values: number[] = [];
     for (const layout of layouts) {
-      const hands: Hands = [south2, layout[1], north, layout[3]];
+      const hands: Hands = [south2, layout[1], north2, layout[3]];
       values.push(
-        solver.solve({ hands, leader: SOUTH, trick: [card], northEntries }).tricks,
+        solver.solve({
+          hands,
+          leader: entryLead ? NORTH : leader,
+          trick: [card],
+          northEntries: entryLead ? northEntries - 1 : northEntries,
+        }).tricks,
       );
     }
     valuesByMove.push(values);
   };
 
-  // The opening lead is always South's: North entries may only be spent after
-  // South has won a trick, so they do not enter the first-move statistics.
-  for (const card of cardsOf(south)) addMove(card);
+  const leaderHand = leader === NORTH ? north : south;
+  for (const card of cardsOf(leaderHand)) addMove(leader === NORTH, card, false);
+  // When South is on lead, North may be asked to lead for the price of one entry.
+  if (leader === SOUTH && northEntries > 0) {
+    for (const card of cardsOf(north)) addMove(true, card, true);
+  }
 
   const maxTarget = Math.max(0, ...valuesByMove.flat());
   const coverage: number[] = new Array(maxTarget + 1).fill(0);
@@ -177,6 +189,30 @@ function pickNsTotal(rng: Rng): number {
   return NS_TOTALS[NS_TOTALS.length - 1];
 }
 
+/**
+ * North entries: 0, 1, 2 or unlimited. Unlimited ("North can always be
+ * reached") has weight 1/2; the three finite values share the other half.
+ */
+export function pickNorthEntries(rng: Rng): number {
+  if (rng() < 0.5) return Number.POSITIVE_INFINITY;
+  return Math.min(2, Math.floor(rng() * 3));
+}
+
+/** Display helper: `∞` for unlimited entries. */
+export function formatEntries(entries: number): string {
+  return Number.isFinite(entries) ? String(entries) : '∞';
+}
+
+/** Parse the entries field: `∞`, `inf`, `*` or a small integer. */
+export function parseEntries(text: string, fallback = 1): number {
+  const trimmed = text.trim();
+  if (!trimmed) return fallback;
+  if (/^(∞|inf(inity)?|\*)$/i.test(trimmed)) return Number.POSITIVE_INFINITY;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(13, Math.trunc(value)));
+}
+
 interface Analysis {
   roundLimit: number;
   layouts: Hands[];
@@ -185,13 +221,24 @@ interface Analysis {
   valuesByMove: number[][];
 }
 
-function analyse(north: number, south: number, northEntries: number): Analysis {
+function analyse(
+  north: number,
+  south: number,
+  northEntries: number,
+  openingLeader: Seat,
+): Analysis {
   // SuitPlay's trick model: the suit is played until the *longer* N/S hand
   // runs out, so a 5-4 fit is analysed over five rounds (the short hand
   // discards on the last round).
   const layouts = opponentLayouts(north, south);
-  const dd = ddValues(layouts, northEntries);
-  const { coverage, valuesByMove } = firstMoveAnalysis(north, south, northEntries, layouts);
+  const dd = ddValues(layouts, northEntries, openingLeader);
+  const { coverage, valuesByMove } = firstMoveAnalysis(
+    north,
+    south,
+    northEntries,
+    layouts,
+    openingLeader,
+  );
   return {
     roundLimit: Math.max(countOf(north), countOf(south)),
     layouts,
@@ -205,6 +252,7 @@ function toProblem(
   north: number,
   south: number,
   northEntries: number,
+  openingLeader: Seat,
   analysis: Analysis,
   target: number,
 ): Problem | null {
@@ -214,6 +262,7 @@ function toProblem(
     north,
     south,
     northEntries,
+    openingLeader,
     roundLimit: analysis.roundLimit,
     target,
     targetKind: successRate >= 1 ? 'safe' : 'push',
@@ -232,14 +281,16 @@ export function problemFromHands(
   north: number,
   south: number,
   northEntries = 1,
+  openingLeader?: Seat,
 ): Problem | null {
   if (countOf(north | south) > 13) return null;
-  const analysis = analyse(north, south, northEntries);
+  const leader: Seat = openingLeader ?? (Math.random() < 0.5 ? NORTH : SOUTH);
+  const analysis = analyse(north, south, northEntries, leader);
   if (analysis.roundLimit <= 1) return null;
   const target = highestCoverageTarget(analysis.coverage, MIN_TOP_RATE);
   if (target === 0) return null;
   if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
-  return toProblem(north, south, northEntries, analysis, target);
+  return toProblem(north, south, northEntries, leader, analysis, target);
 }
 
 export function createProblem(rng: Rng = Math.random): Problem | null {
@@ -254,8 +305,9 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
   const north = northCards.reduce((m, c) => m | (1 << c), 0);
   const south = southCards.reduce((m, c) => m | (1 << c), 0);
 
-  const northEntries = 1 + Math.floor(rng() * 2); // 1 or 2
-  const analysis = analyse(north, south, northEntries);
+  const northEntries = pickNorthEntries(rng);
+  const openingLeader: Seat = rng() < 0.5 ? NORTH : SOUTH;
+  const analysis = analyse(north, south, northEntries, openingLeader);
   if (analysis.roundLimit <= 1) return null;
 
   const safeTarget = highestCoverageTarget(analysis.coverage, 1);
@@ -275,7 +327,7 @@ export function createProblem(rng: Rng = Math.random): Problem | null {
 
   if (isTrivialTarget(target, analysis.valuesByMove, analysis.layouts.length)) return null;
 
-  return toProblem(north, south, northEntries, analysis, target);
+  return toProblem(north, south, northEntries, openingLeader, analysis, target);
 }
 
 /** Retry until a usable problem is produced. */

@@ -45,8 +45,15 @@ describe('game engine', () => {
       const bad = options.find((o) => !o.optimal);
       if (!bad) continue;
       game.play(bad.fromNorth, bad.card);
+      // The slip is recorded, but the deal is played out first.
+      expect(game.deviation).not.toBeNull();
+      expect(game.status).toBe('playing');
+      for (let step = 0; step < 20 && game.status === 'playing'; step++) {
+        const next = game.options();
+        if (next.length === 0) break;
+        game.play(next[0].fromNorth, next[0].card);
+      }
       expect(game.status).toBe('failed');
-      expect(game.message).toContain('不是当前最优');
       refuted = true;
     }
 
@@ -61,6 +68,7 @@ describe('game engine', () => {
       north,
       south,
       northEntries: 2,
+      openingLeader: 0 as const,
       roundLimit: 2,
       target: 2,
       targetKind: 'safe',

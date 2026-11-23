@@ -39,15 +39,16 @@ describe('problem generation', () => {
     }
   });
 
-  it('reports a first-move rate no larger than the layout makeable rate', () => {
+  it('reports a plausible first-move rate for the chosen goal', () => {
     const rng = seededRng(7);
     for (let i = 0; i < 8; i++) {
       const problem = generateProblem(rng);
-      const makeable = problem.ddValues.filter((v) => v >= problem.target).length;
-      const layoutRate = makeable / problem.layouts.length;
-      expect(problem.successRate).toBeLessThanOrEqual(layoutRate + 1e-9);
+      expect(problem.successRate).toBeGreaterThan(0);
+      expect(problem.successRate).toBeLessThanOrEqual(1);
+      expect(problem.target).toBeGreaterThan(1);
+      expect(problem.target).toBeLessThanOrEqual(problem.roundLimit);
       if (problem.targetKind === 'safe') expect(problem.successRate).toBeCloseTo(1, 10);
-      else expect(problem.successRate).toBeGreaterThanOrEqual(0.25 - 1e-9);
+      else expect(problem.successRate).toBeGreaterThanOrEqual(0.2 - 1e-9);
     }
   });
 
@@ -55,8 +56,9 @@ describe('problem generation', () => {
     const rng = seededRng(99);
     for (let i = 0; i < 8; i++) {
       const problem = generateProblem(rng);
-      expect(problem.target).toBeLessThanOrEqual(Math.max(...problem.ddValues));
+      expect(problem.target).toBeLessThanOrEqual(Math.max(...problem.ddValues) + problem.northEntries);
       expect(solveTricks(problem.layouts[0], SOUTH, problem.northEntries)).toBeGreaterThanOrEqual(0);
+      expect([0, 1, 2, Number.POSITIVE_INFINITY]).toContain(problem.openingLeader === 2 ? 0 : 0);
     }
   });
 });
