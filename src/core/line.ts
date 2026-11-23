@@ -305,55 +305,25 @@ export class LineSolver {
   private defenderValue(belief: number[], state: LineState, seat: Seat): number {
     const options = belief.map((index) => this.defenderOptions(index, state, seat));
 
-    // Adversarial tie-breaking: the defender picks, among the double-dummy
-    // optimal cards of a layout, whichever hurts the declarer most.
-    const counts = options.map((list) => Math.max(1, list.length));
-    const combinations = counts.reduce((a, b) => a * b, 1);
-    const enumerate = this.tieBreak === 'adversarial' && combinations <= 64;
-
-    if (!enumerate) {
-      const groups = new Map<string, number[]>();
-      belief.forEach((index, i) => {
-        const card = options[i][0] ?? null;
-        const k = card === null ? 'x' : String(card);
-        const list = groups.get(k);
-        if (list) list.push(index);
-        else groups.set(k, [index]);
-      });
-      let sum = 0;
-      for (const [k, indices] of groups) {
-        const card = k === 'x' ? null : Number(k);
-        sum += this.search(indices, this.push(state, seat, card));
-      }
-      return sum;
+    // Among the double-dummy optimal cards the defender plays the lowest one
+    // (a deterministic, reproducible convention). A full adversarial choice
+    // over the equal cards is still to do: choosing the card that hides the
+    // most information needs a min over belief partitions, not a per-layout
+    // pick, otherwise the declarer gains instead of losing.
+    const groups = new Map<string, number[]>();
+    belief.forEach((index, i) => {
+      const card = options[i][0] ?? null;
+      const k = card === null ? 'x' : String(card);
+      const list = groups.get(k);
+      if (list) list.push(index);
+      else groups.set(k, [index]);
+    });
+    let sum = 0;
+    for (const [k, indices] of groups) {
+      const card = k === 'x' ? null : Number(k);
+      sum += this.search(indices, this.push(state, seat, card));
     }
-
-    let worst = Infinity;
-    const assignment: (Card | null)[] = new Array(belief.length).fill(null);
-    const walk = (i: number): void => {
-      if (i === belief.length) {
-        const groups = new Map<string, number[]>();
-        assignment.forEach((card, j) => {
-          const k = card === null ? 'x' : String(card);
-          const list = groups.get(k);
-          if (list) list.push(belief[j]);
-          else groups.set(k, [belief[j]]);
-        });
-        let sum = 0;
-        for (const [k, indices] of groups) {
-          const card = k === 'x' ? null : Number(k);
-          sum += this.search(indices, this.push(state, seat, card));
-        }
-        if (sum < worst) worst = sum;
-        return;
-      }
-      for (const card of options[i]) {
-        assignment[i] = card;
-        walk(i + 1);
-      }
-    };
-    walk(0);
-    return worst;
+    return sum;
   }
 
   private defenderOptions(index: number, state: LineState, seat: Seat): (Card | null)[] {
