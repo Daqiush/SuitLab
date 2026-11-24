@@ -85,6 +85,7 @@ interface GameSnapshot {
   tricksPlayed: number;
   northEntries: number;
   possible: number[];
+  consistent: number[];
   status: GameStatus;
   message: string;
   refutation: number | null;
@@ -110,7 +111,17 @@ export class Game {
   tricksNS = 0;
   tricksPlayed = 0;
   northEntries: number;
+  /**
+   * Scripted belief: narrowed by cooperation and by the refutation pinned after
+   * a suboptimal card. It drives how the deal is played out, never a statistic.
+   */
   possible: number[];
+  /**
+   * Belief narrowed *only* by the cards actually played (what a follow proves
+   * impossible). 当前最优 and 可能分布 are computed over this set, so neither
+   * the engine's cooperation nor the player's slips edit the statistics.
+   */
+  consistent: number[];
   status: GameStatus = 'playing';
   message = '';
 
@@ -149,6 +160,7 @@ export class Game {
     this.northEntries = problem.northEntries;
     this.leader = problem.openingLeader;
     this.possible = problem.layouts.map((_, i) => i);
+    this.consistent = problem.layouts.map((_, i) => i);
   }
 
   /** Restart the deal, replaying the same tie choices given by `plan`. */
@@ -163,6 +175,7 @@ export class Game {
     this.tricksPlayed = 0;
     this.northEntries = this.problem.northEntries;
     this.possible = this.problem.layouts.map((_, i) => i);
+    this.consistent = this.problem.layouts.map((_, i) => i);
     this.status = 'playing';
     this.message = '';
     this.refutation = null;
@@ -196,6 +209,7 @@ export class Game {
       tricksPlayed: this.tricksPlayed,
       northEntries: this.northEntries,
       possible: [...this.possible],
+      consistent: [...this.consistent],
       status: this.status,
       message: this.message,
       refutation: this.refutation,
@@ -219,6 +233,7 @@ export class Game {
     this.tricksPlayed = snapshot.tricksPlayed;
     this.northEntries = snapshot.northEntries;
     this.possible = [...snapshot.possible];
+    this.consistent = [...snapshot.consistent];
     this.status = snapshot.status;
     this.message = snapshot.message;
     this.refutation = snapshot.refutation;
@@ -471,7 +486,7 @@ export class Game {
     if (this.northSouthToPlay) {
       const opts = this.options();
       const wins = Math.max(...opts.map((o) => o.wins), 0);
-      bestWinRate = this.possible.length === 0 ? 0 : wins / this.possible.length;
+      bestWinRate = this.consistent.length === 0 ? 0 : wins / this.consistent.length;
     }
     return {
       north: this.north,
@@ -484,7 +499,7 @@ export class Game {
       tricksPlayed: this.tricksPlayed,
       target: this.problem.target,
       northEntries: this.northEntries,
-      possibleLayouts: this.possible.length,
+      possibleLayouts: this.consistent.length,
       status: this.status,
       message: this.message,
       bestWinRate,
@@ -547,7 +562,7 @@ export class Game {
     card: Card,
   ): { wins: number; total: number } {
     const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
-    const probability = this.line.probabilityFor(this.possible, {
+    const probability = this.line.probabilityFor(this.consistent, {
       south: ctx.south,
       north: ctx.north,
       westPlayed: this.westPlayed,
@@ -559,7 +574,7 @@ export class Game {
     });
     // `wins` / `total` keep the old shape: wins is the weighted success
     // count scaled to the belief size, so rates stay comparable.
-    const total = Math.max(this.possible.length, 1);
+    const total = Math.max(this.consistent.length, 1);
     return { wins: probability * total, total };
   }
 
@@ -697,15 +712,17 @@ export class Game {
   private applyDefenceAction(action: { seat: Seat; card: Card | null }): void {
     const { seat, card } = action;
     if (card !== null) {
-      this.possible = this.possible.filter(
-        (layoutIndex) => (this.defenderRemaining(layoutIndex, seat) & (1 << card)) !== 0,
-      );
+      const holds = (layoutIndex: number): boolean =>
+        (this.defenderRemaining(layoutIndex, seat) & (1 << card)) !== 0;
+      this.possible = this.possible.filter(holds);
+      this.consistent = this.consistent.filter(holds);
       if (seat === WEST) this.westPlayed |= 1 << card;
       else this.eastPlayed |= 1 << card;
     } else {
-      this.possible = this.possible.filter(
-        (layoutIndex) => this.defenderRemaining(layoutIndex, seat) === 0,
-      );
+      const isVoid = (layoutIndex: number): boolean =>
+        this.defenderRemaining(layoutIndex, seat) === 0;
+      this.possible = this.possible.filter(isVoid);
+      this.consistent = this.consistent.filter(isVoid);
     }
     this.pushCard(seat, card);
   }

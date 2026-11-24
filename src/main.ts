@@ -283,6 +283,7 @@ function renderStats(): void {
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
+    { key: '北家进手', value: formatEntries(view.northEntries) },
     { key: '已得', value: `${view.tricksNS}`, unit: `/ ${problem.roundLimit} 墩`, done: view.tricksNS > 0 },
   ];
 
@@ -293,10 +294,7 @@ function renderStats(): void {
     stats.push({ key: '当前最优', value: currentBest });
   }
 
-  stats.push(
-    { key: '北家进手', value: formatEntries(view.northEntries) },
-    { key: '可能分布', value: `${view.possibleLayouts}`, unit: `/ ${problem.layoutCount}` },
-  );
+  stats.push({ key: '可能分布', value: `${view.possibleLayouts}`, unit: `/ ${problem.layoutCount}` });
 
   statsEl.replaceChildren(
     ...stats.map((item) => {
