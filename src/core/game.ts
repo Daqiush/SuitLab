@@ -88,8 +88,6 @@ interface GameSnapshot {
   northEntries: number;
   possible: number[];
   consistent: number[];
-  /** Evaluation belief: consistent plus rational defensive play. */
-  rational: number[];
   status: GameStatus;
   message: string;
   refutation: number | null;
@@ -129,13 +127,6 @@ export class Game {
    */
   consistent: number[];
   status: GameStatus = 'playing';
-  /**
-   * Layouts that also fit *rational* defensive play, i.e. where the cards the
-   * defenders chose were their best ones there. Evaluations (card values, the
-   * deviation check) use this set; the displayed count keeps using `consistent`
-   * so the player is not handed extra information.
-   */
-  private rational: number[] = [];
   message = '';
 
   /** Layout pinned by the engine after a suboptimal North/South card. */
@@ -197,7 +188,6 @@ export class Game {
     this.possible = problem.layouts.map((_, i) => i);
     this.beliefVersion += 1;
     this.consistent = problem.layouts.map((_, i) => i);
-    this.rational = [...this.consistent];
   }
 
   /** Restart the deal, replaying the same tie choices given by `plan`. */
@@ -214,7 +204,6 @@ export class Game {
     this.possible = this.problem.layouts.map((_, i) => i);
     this.beliefVersion += 1;
     this.consistent = this.problem.layouts.map((_, i) => i);
-    this.rational = [...this.consistent];
     this.status = 'playing';
     this.message = '';
     this.refutation = null;
@@ -254,7 +243,6 @@ export class Game {
       northEntries: this.northEntries,
       possible: [...this.possible],
       consistent: [...this.consistent],
-      rational: [...this.rational],
       status: this.status,
       message: this.message,
       refutation: this.refutation,
@@ -282,7 +270,6 @@ export class Game {
     this.possible = [...snapshot.possible];
     this.beliefVersion += 1;
     this.consistent = [...snapshot.consistent];
-    this.rational = [...snapshot.rational];
     this.status = snapshot.status;
     this.message = snapshot.message;
     this.refutation = snapshot.refutation;
@@ -467,8 +454,8 @@ export class Game {
    * enumerate (and rate) each candidate card.
    */
   bestRate(): number {
-    if (!this.northSouthToPlay || this.awaitingClear) return 0;
-    return this.line.probabilityFor(this.rational, this.currentNodeState());
+    if (!this.northSouthToPlay) return 0;
+    return this.line.probabilityFor(this.consistent, this.currentNodeState());
   }
 
   /** The state of the decision now on the table. */
@@ -516,7 +503,7 @@ export class Game {
     });
 
     const { wins } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
-    const bestWins = this.bestRate() * Math.max(this.rational.length, 1);
+    const bestWins = this.bestRate() * Math.max(this.consistent.length, 1);
     // Even when no layout can still reach the target the deal is played out:
     // the verdict is only given once the suit is finished (or North runs out
     // of entries with a void South), never on a single intermediate card.
@@ -533,40 +520,23 @@ export class Game {
       tricksNS: this.tricksNS,
     };
     const winning = this.line.successSet(this.possible, afterState);
-    const reachableWinning = this.line.successSet(this.rational, afterState);
 
     if (wins < bestWins - 1e-9) {
       // Record the slip and play on: the deal is pinned to a layout that this
       // line cannot win, and the verdict is given after the last trick. The
       // rates themselves come from the exposed-line metric after the move.
-      //
-      // Punishment only uses layouts a rational defence could still be in, and
-      // prefers one where the target is out of reach *with perfect play*, so it
-      // survives whatever the declarer tries next.
-      const doomed = (index: number): boolean =>
-        this.problem.ddValues[index] < this.problem.target;
-      const losers = this.rational.filter((index) => !reachableWinning.includes(index));
-      const fatal = losers.filter(doomed);
-      if (fatal.length > 0) {
-        this.refutation = fatal[Math.floor(Math.random() * fatal.length)];
-      } else if (losers.length > 0) {
+      const losers = this.possible.filter((index) => !winning.includes(index));
+      if (losers.length > 0) {
         this.refutation = losers[Math.floor(Math.random() * losers.length)];
       } else {
-        const fallback = this.losingLayoutFor(
-          fromNorth,
-          entryLead,
-          freeLeadFromSouth,
-          card,
-          this.rational,
-        );
-        if (fallback != null) {
-          this.refutation = fallback;
-        } else {
-          const reachable = this.rational.filter(doomed);
-          if (reachable.length > 0) {
-            this.refutation = reachable[Math.floor(Math.random() * reachable.length)];
-          }
-        }
+        // Cooperative play narrows `possible` to the layouts this line wins, so
+        // the layout that punishes a late slip may already be gone from it. The
+        // legality-only set still holds it, and punishing there is what makes a
+        // slip visible instead of silently cooperating.
+        const fallback =
+          this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.possible) ??
+          this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.consistent);
+        if (fallback != null) this.refutation = fallback;
       }
     } else {
       // Cooperate: only the layouts this line actually wins stay possible.
@@ -787,7 +757,7 @@ export class Game {
     card: Card,
   ): { wins: number; total: number } {
     const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
-    const probability = this.line.probabilityFor(this.rational, {
+    const probability = this.line.probabilityFor(this.consistent, {
       south: ctx.south,
       north: ctx.north,
       westPlayed: this.westPlayed,
@@ -799,7 +769,7 @@ export class Game {
     });
     // `wins` / `total` keep the old shape: wins is the weighted success
     // count scaled to the belief size, so rates stay comparable.
-    const total = Math.max(this.rational.length, 1);
+    const total = Math.max(this.consistent.length, 1);
     return { wins: probability * total, total };
   }
 
@@ -983,14 +953,6 @@ export class Game {
         (this.defenderRemaining(layoutIndex, seat) & (1 << card)) !== 0;
       this.possible = this.possible.filter(holds);
       this.consistent = this.consistent.filter(holds);
-      // Evaluations only keep layouts in which this card was the defence's best
-      // one: a defender who would have preferred another card never produced
-      // this position, so counting it would flatter the declarer's play.
-      const rational = this.rational.filter(
-        (layoutIndex) => holds(layoutIndex) && this.wasBestDefensiveCard(layoutIndex, seat, card),
-      );
-      if (rational.length > 0) this.rational = rational;
-      else this.rational = this.rational.filter(holds);
       this.beliefVersion += 1;
       if (seat === WEST) this.westPlayed |= 1 << card;
       else this.eastPlayed |= 1 << card;
@@ -999,27 +961,9 @@ export class Game {
         this.defenderRemaining(layoutIndex, seat) === 0;
       this.possible = this.possible.filter(isVoid);
       this.consistent = this.consistent.filter(isVoid);
-      const rational = this.rational.filter(isVoid);
-      if (rational.length > 0) this.rational = rational;
       this.beliefVersion += 1;
     }
     this.pushCard(seat, card);
-  }
-
-  /**
-   * True when playing `card` costs the declarer as much as any other legal card
-   * of that defender in this layout. Discards are always accepted.
-   */
-  private wasBestDefensiveCard(layoutIndex: number, seat: Seat, card: Card): boolean {
-    const hand = this.defenderRemaining(layoutIndex, seat);
-    const chosen = this.declarerTricksAfter(layoutIndex, seat, card);
-    for (const alternative of cardsOf(hand)) {
-      if (alternative === card) continue;
-      if (this.declarerTricksAfter(layoutIndex, seat, alternative) < chosen - 1e-9) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /** Clear the finished trick and move on to the next one. */
