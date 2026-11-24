@@ -14,8 +14,22 @@ function certainDeal(target: number): Game {
   return new Game(problem);
 }
 
+/** Play one trick, without collecting it. */
 function playOneTrick(game: Game): void {
   while (game.status === 'playing' && !game.awaitingClear) {
+    const moves = game.legalMoves();
+    if (moves.length === 0) break;
+    game.play(moves[0].fromNorth, moves[0].card);
+  }
+}
+
+/** Play the deal out, collecting every finished trick. */
+function playOut(game: Game): void {
+  while (game.status === 'playing') {
+    if (game.awaitingClear) {
+      game.clearTrick();
+      continue;
+    }
     const moves = game.legalMoves();
     if (moves.length === 0) break;
     game.play(moves[0].fromNorth, moves[0].card);
@@ -35,19 +49,30 @@ describe('collecting the last trick', () => {
     expect(game.legalMoves()).toHaveLength(0);
     expect(game.options()).toHaveLength(0);
 
-    const before = game.trick.map((card) => card);
     expect(game.clearTrick()).toBe(true);
     expect(game.trick).toHaveLength(0);
-    expect(game.status).toBe('success');
-    expect(before).toHaveLength(4);
   });
 
-  it('offers no move while a finished trick waits, whatever the target', () => {
-    const game = certainDeal(3);
+  it('plays the whole suit out even after the target is reached', () => {
+    const game = certainDeal(1);
     playOneTrick(game);
-    expect(game.awaitingClear).toBe(true);
-    expect(game.legalMoves()).toHaveLength(0);
-    expect(game.options()).toHaveLength(0);
-    expect(game.view().bestWinRate).toBeGreaterThanOrEqual(0);
+    game.clearTrick();
+
+    // The target is already in the bag, but the deal goes on.
+    expect(game.tricksNS).toBe(1);
+    expect(game.status).toBe('playing');
+    expect(game.legalMoves().length).toBeGreaterThan(0);
+
+    playOut(game);
+    expect(game.tricksNS).toBe(7); // every round was played
+    expect(game.status).toBe('success');
+  });
+
+  it('gives the verdict only after the final trick is collected', () => {
+    const game = certainDeal(7);
+    playOut(game);
+
+    expect(game.status).toBe('success');
+    expect(game.trick).toHaveLength(0);
   });
 });

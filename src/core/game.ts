@@ -1009,14 +1009,16 @@ export class Game {
     // A hand may play its last card before the trick is over; the outcome is
     // only known once all four seats have acted.
     if (this.trick.length > 0) return;
-    if (this.tricksNS >= this.problem.target) {
-      this.status = 'success';
-      this.message = '';
-      return;
-    }
+    // Reaching the target does not end the deal: the whole suit is played out,
+    // and only then is the verdict given.
     if (this.north === 0 && this.south === 0) {
-      this.status = 'failed';
-      this.message = '';
+      if (this.tricksNS >= this.problem.target) {
+        this.status = 'success';
+        this.message = '';
+      } else {
+        this.status = 'failed';
+        this.message = '';
+      }
     }
   }
 }

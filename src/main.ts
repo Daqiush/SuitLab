@@ -292,10 +292,11 @@ function renderStats(): void {  if (!problem || !game) return;
   // a finished trick waits to be collected and after the last card is played.
   // Until the worker delivers the defender equivalence classes the number is
   // not the final one, so it stays hidden rather than showing a value that
-  // changes under the player's feet.
-  const currentBest = !classesReady() || game.measuredRate === null
-    ? '—'
-    : formatRate(view.bestWinRate);
+  // changes under the player's feet. Once the deal is over a stale value would
+  // just look frozen, so an in-flight measurement shows as unknown.
+  const known = classesReady() && game.measuredRate !== null;
+  const stale = rateInFlight && game.status !== 'playing';
+  const currentBest = !known || stale ? '—' : formatRate(view.bestWinRate);
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
@@ -468,14 +469,22 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
  * the number appears when the worker answers, and stale answers are dropped.
  */
 let rateRequest = 0;
+/** True while the worker is measuring; a finished deal then shows "—". */
+let rateInFlight = false;
 
 async function refreshRate(): Promise<void> {
   // Measured even after the last card: the exposed line's rate stays meaningful
   // and the final verdict quotes it.
   if (!game || !problem) return;
   const token = ++rateRequest;
+  rateInFlight = true;
+  if (game.status !== 'playing') render();
   const rate = await session.measureLine(game.exposedSteps(), game.consistentLayouts());
-  if (token !== rateRequest || !game || rate === null) return;
+  if (token !== rateRequest || !game || rate === null) {
+    rateInFlight = false;
+    return;
+  }
+  rateInFlight = false;
   game.applyMeasuredRate(rate);
   render();
 }
