@@ -664,6 +664,23 @@ function fileReport(reason: string, error?: unknown, elapsedMs?: number): void {
 
 $('new').addEventListener('click', () => void newProblem());
 $('retry').addEventListener('click', retryProblem);
+$('retry-branch').addEventListener('click', () => {
+  if (!game || session.busy) return;
+  // Same defensive branch, first trick again.
+  game.restart(game.branchPlan);
+  setHint(false);
+  dealAnimating = true;
+  resetTrickAnimation();
+  render();
+});
+$('undo-card').addEventListener('click', () => {
+  if (!game || session.busy) return;
+  if (!game.undoCard()) return;
+  setHint(false);
+  dealAnimating = false;
+  resetTrickAnimation();
+  render();
+});
 $('branch').addEventListener('click', () => {
   if (!game) return;
   if (game.nextBranch()) {

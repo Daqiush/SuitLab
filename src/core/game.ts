@@ -73,6 +73,29 @@ interface MoveContext {
   trick: (Card | null)[];
 }
 
+/** Everything needed to put the deal back to the start of a trick. */
+interface GameSnapshot {
+  north: number;
+  south: number;
+  eastPlayed: number;
+  westPlayed: number;
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  tricksPlayed: number;
+  northEntries: number;
+  possible: number[];
+  status: GameStatus;
+  message: string;
+  refutation: number | null;
+  deviation: { rate: number; bestRate: number } | null;
+  awaitingClear: boolean;
+  trickLeader: Seat;
+  branchPlan: number[];
+  branchChoices: number[];
+  tieCursor: number;
+}
+
 /** Small deterministic PRNG, used to shuffle tie branches reproducibly. */
 export class Game {
   readonly problem: Problem;
@@ -102,6 +125,9 @@ export class Game {
 
   /** Seat that led the trick currently shown on the table. */
   trickLeader: Seat = SOUTH;
+
+  /** Position before each North/South card, so 回退一张牌 can step back. */
+  private history: GameSnapshot[] = [];
 
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
@@ -146,7 +172,62 @@ export class Game {
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
+    this.history = [];
     this.randomiseTies = plan.length === 0 && Game.randomiseTiesByDefault;
+  }
+
+  /** Step back over the last North/South card (East/West replies included). */
+  undoCard(): boolean {
+    const snapshot = this.history.pop();
+    if (!snapshot) return false;
+    this.restore(snapshot);
+    return true;
+  }
+
+  private capture(): GameSnapshot {
+    return {
+      north: this.north,
+      south: this.south,
+      eastPlayed: this.eastPlayed,
+      westPlayed: this.westPlayed,
+      leader: this.leader,
+      trick: [...this.trick],
+      tricksNS: this.tricksNS,
+      tricksPlayed: this.tricksPlayed,
+      northEntries: this.northEntries,
+      possible: [...this.possible],
+      status: this.status,
+      message: this.message,
+      refutation: this.refutation,
+      deviation: this.deviation ? { ...this.deviation } : null,
+      awaitingClear: this.awaitingClear,
+      trickLeader: this.trickLeader,
+      branchPlan: [...this.branchPlan],
+      branchChoices: [...this.branchChoices],
+      tieCursor: this.tieCursor,
+    };
+  }
+
+  private restore(snapshot: GameSnapshot): void {
+    this.north = snapshot.north;
+    this.south = snapshot.south;
+    this.eastPlayed = snapshot.eastPlayed;
+    this.westPlayed = snapshot.westPlayed;
+    this.leader = snapshot.leader;
+    this.trick = [...snapshot.trick];
+    this.tricksNS = snapshot.tricksNS;
+    this.tricksPlayed = snapshot.tricksPlayed;
+    this.northEntries = snapshot.northEntries;
+    this.possible = [...snapshot.possible];
+    this.status = snapshot.status;
+    this.message = snapshot.message;
+    this.refutation = snapshot.refutation;
+    this.deviation = snapshot.deviation ? { ...snapshot.deviation } : null;
+    this.awaitingClear = snapshot.awaitingClear;
+    this.trickLeader = snapshot.trickLeader;
+    this.branchPlan = [...snapshot.branchPlan];
+    this.branchChoices = [...snapshot.branchChoices];
+    this.tieCursor = snapshot.tieCursor;
   }
 
   /** True when some recorded tie still has an unvisited alternative. */
@@ -284,6 +365,7 @@ export class Game {
     const options = this.options();
     const option = options.find((o) => o.fromNorth === fromNorth && o.card === card);
     if (!option) throw new Error(`illegal North/South card: ${card}`);
+    this.history.push(this.capture());
 
     const bestWins = Math.max(...options.map((o) => o.wins), 0);
     // Even when no layout can still reach the target the deal is played out:
