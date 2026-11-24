@@ -318,7 +318,7 @@ function renderMessage(): void {
 function renderMasthead(): void {
   if (!problem) return;
   dealNoEl.textContent = String(dealIndex).padStart(3, '0');
-  const rate = statVisibility.rate ? ` · 首攻 ${formatRate(problem.successRate)}` : '';
+  const rate = statVisibility.rate ? ` · ${formatRate(problem.successRate)}` : '';
   dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
