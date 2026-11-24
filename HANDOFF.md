@@ -244,6 +244,7 @@ KT83|AJ74 目标 4：根节点 successSet 加权 = probability() = 0.528261
 
 ### 遗留
 
-1. `tests/problem.test.ts` 的精确基准（`AQ86|93` 目标 2 等）**单跑超过 30 分钟**，不能放在默认 `npm test` 路径上；用户已决定"跑不完就不跑"（随机出题本身有 10 秒上限）。若要恢复 CI，请拆成环境变量开启的重型套件，不要降低断言强度。
+1. `tests/problem.test.ts` 的精确基准（`AQ86|93` 目标 2 等）**单跑就要 10 分钟以上**（曾观察到超过 30 分钟），不能放在默认 `npm test` 路径上；用户已决定"跑不完就不跑"（随机出题本身有 10 秒上限，不会卡住用户）。若要恢复 CI，请拆成环境变量开启的重型套件，不要降低断言强度。
+   `vite.config.ts` 里已把 `.worktrees/**` 排除出 vitest，否则项目内 worktree 的测试副本会让每个套件跑两遍。
 2. `src/core/belief.ts`（贝叶斯信念模块）与 `tests/belief.test.ts` 目前没有被主流程使用，是那次"混合防守信念"实验的产物；要么接入，要么在下一轮清理时删掉。
-3. `debug/` 下的脚本被 gitignore，其中 `kt83_frontier_diff.ts`、`ui_worker_smoke.py`、`strip_legacy_path.py` 是本次调查的工具。
+3. `debug/` 下的脚本被 gitignore，其中 `kt83_frontier_diff.ts`、`ui_worker_smoke.py`、`ui_master_smoke.py`、`strip_legacy_path.py` 是本次调查的工具。
