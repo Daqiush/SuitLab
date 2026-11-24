@@ -18,6 +18,13 @@ These errors produce impossible hybrid lines:
 - `AKT82 | 64`, target 4: current 51.6770%, SuitPlay 50.0621%.
 - `AT98 | K432`, target 4: current 9.6087%, SuitPlay 9.0435%.
 
+They can also exclude the strategically best card entirely. With North `AQJT987`, South `65`, zero North entries, actual West `43`, East `K2`, and a seven-trick target, East has two relevant responses to South's first finesse:
+
+- taking `K` is double-dummy best and limits North/South to six tricks;
+- ducking `2` is double-dummy worse and appears to allow seven tricks.
+
+Under incomplete information, however, the duck pools East `Kx` with the only apparent winning hypothesis, West `Kxx`. Declarer must return to South for a second finesse. In the actual East-`Kx` layout the finesse loses, South becomes void with no North entry, and North/South finish with only the first trick. The mixed-information solver must therefore keep the duck available even though double-dummy ordering ranks it below taking the king.
+
 ## Selected approach
 
 Use weighted beliefs and discrete mixed supports.
@@ -86,6 +93,7 @@ The game must retain the weighted posterior, not only a set of layout indices. P
 - With singleton prior weight 5 and doubleton prior weight 6, observing either honour gives singleton posterior `5 / (5 + 6/2) = 62.5%`.
 - A `QJ9` layout may choose support `{Q,J}` and assign zero probability to `9`.
 - A non-double-dummy-minimal card can win when its pooling value lowers declarer's Bayesian continuation value.
+- In the `AQJT987 | 65`, zero-entry example, East holding `K2` may duck the `2`; declarer's Bayesian best response repeats the finesse and the actual layout finishes with one North/South trick.
 - Every mixed split conserves total mass.
 
 ### Acceptance cases
