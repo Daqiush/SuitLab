@@ -57,11 +57,11 @@
 - Create: `src/solver-client.ts`
 - Create: `tests/solver-client.test.ts`
 
-- [ ] **Step 1: Write failing fake-worker tests: accept matching completion, ignore stale completion, terminate on manual cancel, and replace the worker after termination.**
-- [ ] **Step 2: Add fake-timer tests proving manual solves have no 10-second timer.**
-- [ ] **Step 3: Add fake-timer tests proving random generation terminates at exactly 10,000 ms and silently starts a fresh request.**
-- [ ] **Step 4: Implement `SolverClient` with injected worker and timer factories.**
-- [ ] **Step 5: Run focused tests and commit.**
+- [x] **Step 1: Write failing fake-worker tests: accept matching completion, ignore stale completion, terminate on manual cancel, and replace the worker after termination.**
+- [x] **Step 2: Add fake-timer tests proving manual solves have no 10-second timer.**
+- [x] **Step 3: Add fake-timer tests proving random generation terminates at exactly 10,000 ms and silently starts a fresh request.**
+- [x] **Step 4: Implement `SolverClient` with injected worker and timer factories.**
+- [x] **Step 5: Run focused tests and commit.**
 
 ## Chunk 3: Main-thread integration
 
