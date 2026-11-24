@@ -22,7 +22,6 @@ import {
 } from './frontier';
 import { nextLead, resolveTrick } from './rules';
 import {
-  DoubleDummySolver,
   EAST,
   Hands,
   NORTH,
@@ -107,8 +106,6 @@ export function totalLayoutWeight(weights: readonly number[]): number {
 }
 
 export class LineSolver {
-  private readonly solver = new DoubleDummySolver();
-  private readonly memo = new Map<string, number>();
   private readonly weights: number[];
   private readonly total: number;
   private readonly frontierMemo = new Map<string, StrategyEval[]>();
@@ -195,89 +192,29 @@ export class LineSolver {
    * chosen line wins that layout) or betrays (it does not).
    */
   successSet(belief: readonly number[], state: LineState): number[] {
-    this.resetBudgets();
-    return this.winSet(belief.slice(), state);
-  }
-
-  private readonly winMemo = new Map<string, number[]>();
-  /** Defence policy selected when evaluating a belief, indexed by layout. */
-  private readonly defenderPolicies = new Map<string, Map<number, Card | null>>();
-  /** Work budget for the exhaustive defender tie-break, reset per entry call. */
-  private localSearchBudget = 20000;
-  private exactPartitionBudget = 20000;
-  private readonly exactBudget = 20000;
-
-  private winSet(belief: number[], state: LineState): number[] {
     if (belief.length === 0) return [];
-    if (state.tricksNS >= this.target) return belief;
-    if (state.trick.length === 4) return this.winSet(belief, this.finishTrick(state));
-    if (state.trick.length === 0 && state.south === 0 && state.north === 0) return [];
-
-    const normalised = this.normaliseLead(state);
-    const key = `w${this.key(belief, normalised)}`;
-    const cached = this.winMemo.get(key);
-    if (cached) return cached;
-
-    const seat = ((normalised.leader + normalised.trick.length) % 4) as Seat;
-    let result: number[];
-
-    if (isNorthSouthSeat(seat)) {
-      const hand = seat === NORTH ? normalised.north : normalised.south;
-      let bestValue = -1;
-      let bestState: LineState | null = null;
-      const consider = (candidate: LineState) => {
-        const value = this.search(belief, candidate);
-        if (value > bestValue) {
-          bestValue = value;
-          bestState = candidate;
-        }
-      };
-
-      if (hand === 0) consider(this.push(normalised, seat, null));
-      else for (const card of cardsOf(hand)) consider(this.push(normalised, seat, card));
-
-      if (
-        normalised.trick.length === 0 &&
-        normalised.leader === SOUTH &&
-        normalised.entries > 0 &&
-        normalised.north !== 0
-      ) {
-        for (const card of cardsOf(normalised.north)) consider(this.entryLead(normalised, card));
+    const list = belief.slice();
+    const frontier = this.frontierSearch(list, state);
+    let best: StrategyEval | null = null;
+    let bestScore = 0;
+    for (const evaluation of frontier) {
+      let score = 0;
+      for (const index of list) {
+        if (evaluation.outcomes[index] >= 1) score += this.weights[index];
       }
-      if (normalised.trick.length === 0 && normalised.leader === NORTH && normalised.south !== 0) {
-        for (const card of cardsOf(normalised.south)) {
-          consider(this.push({ ...normalised, leader: SOUTH }, SOUTH, card));
-        }
-      }
-
-      result = bestState ? this.winSet(belief, bestState as LineState) : [];
-    } else {
-      const policyKey = this.key(belief, normalised);
-      if (!this.defenderPolicies.has(policyKey)) this.defenderValue(belief, normalised, seat);
-      const policy = this.defenderPolicies.get(policyKey);
-      const groups = new Map<string, number[]>();
-      for (const index of belief) {
-        const card = policy?.get(index) ?? this.defenderOptions(index, normalised, seat)[0] ?? null;
-        const groupKey = card === null ? 'x' : String(card);
-        const list = groups.get(groupKey);
-        if (list) list.push(index);
-        else groups.set(groupKey, [index]);
-      }
-      result = [];
-      for (const [groupKey, indices] of groups) {
-        const card = groupKey === 'x' ? null : Number(groupKey);
-        result.push(...this.winSet(indices, this.push(normalised, seat, card)));
+      if (best === null || score > bestScore) {
+        best = evaluation;
+        bestScore = score;
       }
     }
-
-    if (this.winMemo.size > 200_000) this.winMemo.clear();
-    this.winMemo.set(key, result);
-    return result;
+    if (best === null || bestScore <= 0) return [];
+    const winner: StrategyEval = best;
+    return list.filter((index) => winner.outcomes[index] >= 1);
   }
+
 
   /** Probability of each legal opening lead (for the opening leader's side). */
   openingMoves(): LineMoveValue[] {
-    this.resetBudgets();
     const belief = this.layouts.map((_, i) => i);
     const state = this.initialState();
     const moves: LineMoveValue[] = [];
@@ -313,11 +250,6 @@ export class LineSolver {
     let sum = 0;
     for (const index of belief) sum += this.weights[index];
     return sum;
-  }
-
-  private resetBudgets(): void {
-    this.localSearchBudget = this.exactBudget;
-    this.exactPartitionBudget = this.exactBudget;
   }
 
   private frontierValue(belief: number[], state: LineState): number {
@@ -421,223 +353,6 @@ export class LineSolver {
       policies = pruneFrontier(combined);
     }
     return policies;
-  }
-
-  private search(belief: number[], state: LineState): number {
-    if (state.stuck) {
-      return state.tricksNS >= this.target ? this.weightOf(belief) : 0;
-    }
-    if (state.tricksNS >= this.target) return this.weightOf(belief);
-
-    if (state.trick.length === 4) {
-      return this.search(belief, this.finishTrick(state));
-    }
-    if (state.trick.length === 0 && state.south === 0 && state.north === 0) return 0;
-
-    const normalised = this.normaliseLead(state);
-    const key = this.key(belief, normalised);
-    const cached = this.memo.get(key);
-    if (cached !== undefined) return cached;
-
-    const seat = ((normalised.leader + normalised.trick.length) % 4) as Seat;
-    let result: number;
-
-    if (isNorthSouthSeat(seat)) {
-      result = this.northSouthValue(belief, normalised, seat);
-    } else {
-      result = this.defenderValue(belief, normalised, seat);
-    }
-
-    if (this.memo.size > 400_000) this.memo.clear();
-    this.memo.set(key, result);
-    return result;
-  }
-
-  private northSouthValue(belief: number[], state: LineState, seat: Seat): number {
-    const hand = seat === NORTH ? state.north : state.south;
-    if (hand === 0) return this.search(belief, this.push(state, seat, null));
-
-    let best = 0;
-    for (const card of cardsOf(hand)) {
-      best = Math.max(best, this.search(belief, this.push(state, seat, card)));
-    }
-
-    // South is on lead: North may be asked to lead for the price of one entry.
-    if (state.trick.length === 0 && state.leader === SOUTH && state.entries > 0 && state.north !== 0) {
-      for (const card of cardsOf(state.north)) {
-        best = Math.max(best, this.search(belief, this.entryLead(state, card)));
-      }
-    }
-
-    // North is on lead: South's entries are unlimited, so South may lead instead.
-    if (state.trick.length === 0 && state.leader === NORTH && state.south !== 0) {
-      for (const card of cardsOf(state.south)) {
-        best = Math.max(
-          best,
-          this.search(belief, this.push({ ...state, leader: SOUTH }, SOUTH, card)),
-        );
-      }
-    }
-    return best;
-  }
-
-  private defenderValue(belief: number[], state: LineState, seat: Seat): number {
-    const options = belief.map((index) => this.defenderOptions(index, state, seat));
-    const keyOf = (card: Card | null): string => (card === null ? 'x' : String(card));
-    const valueOf = (card: Card | null, indices: number[]): number =>
-      this.search(indices, this.push(state, seat, card));
-
-    // Fast path: every layout has a single double-dummy optimal card, so the
-    // defence has no choice and nothing can leak.
-    let hasTie = false;
-    for (const list of options) {
-      if (list.length > 1) {
-        hasTie = true;
-        break;
-      }
-    }
-
-    const assign: (Card | null)[] = options.map((list) => list[0] ?? null);
-    const remember = (choices: readonly (Card | null)[]): void => {
-      if (this.defenderPolicies.size > 400_000) this.defenderPolicies.clear();
-      this.defenderPolicies.set(
-        this.key(belief, state),
-        new Map(belief.map((index, i) => [index, choices[i]])),
-      );
-    };
-    const groups = new Map<string, { card: Card | null; indices: number[] }>();
-    assign.forEach((card, i) => {
-      const key = keyOf(card);
-      const group = groups.get(key);
-      if (group) group.indices.push(belief[i]);
-      else groups.set(key, { card, indices: [belief[i]] });
-    });
-    const values = new Map<string, number>();
-    for (const [key, group] of groups) values.set(key, valueOf(group.card, group.indices));
-    let current = 0;
-    for (const value of values.values()) current += value;
-    if (!hasTie) {
-      remember(assign);
-      return current;
-    }
-
-    // Double-dummy equal cards need not be information-equivalent: the card
-    // shown partitions the hidden layouts, changing declarer's later policy.
-    // For small decision sets compare complete observable partitions, since
-    // changing two layouts together can help even when neither change alone
-    // does. Bound the number of partitions to keep interactive searches fast.
-    let partitions = 1;
-    for (const list of options) {
-      partitions *= list.length;
-      if (partitions > 64) break;
-    }
-    if (partitions <= 64 && partitions <= this.exactPartitionBudget) {
-      this.exactPartitionBudget -= partitions;
-      const partition = new Map<string, number[]>();
-      let minimum = current;
-      const candidate = assign.slice();
-      let bestAssignment = assign.slice();
-      const visit = (position: number): void => {
-        if (position === belief.length) {
-          let sum = 0;
-          for (const [card, indices] of partition) {
-            sum += valueOf(card === 'x' ? null : Number(card), indices);
-            if (sum >= minimum) return;
-          }
-          minimum = sum;
-          bestAssignment = candidate.slice();
-          return;
-        }
-        for (const card of options[position]) {
-          candidate[position] = card;
-          const key = keyOf(card);
-          let group = partition.get(key);
-          if (!group) {
-            group = [];
-            partition.set(key, group);
-          }
-          group.push(belief[position]);
-          visit(position + 1);
-          group.pop();
-          if (group.length === 0) partition.delete(key);
-        }
-      };
-      visit(0);
-      remember(bestAssignment);
-      return minimum;
-    }
-
-    // Larger decisions use local search. Only the two touched observable
-    // branches are re-evaluated for each candidate reassignment.
-    let trials = 0;
-    const budget = this.localSearchBudget;
-    for (let pass = 0; pass < 3 && trials < budget; pass++) {
-      let improved = false;
-      for (let i = 0; i < belief.length && trials < budget; i++) {
-        const from = assign[i];
-        const fromKey = keyOf(from);
-        for (const alt of options[i]) {
-          if (alt === from || trials >= budget) continue;
-          trials++;
-          const toKey = keyOf(alt);
-          const fromGroup = groups.get(fromKey);
-          if (!fromGroup) break;
-          const toGroup = groups.get(toKey);
-          const restFrom = fromGroup.indices.filter((index) => index !== belief[i]);
-          const nextTo = toGroup ? [...toGroup.indices, belief[i]] : [belief[i]];
-          const vFrom = restFrom.length > 0 ? valueOf(fromGroup.card, restFrom) : 0;
-          const vTo = valueOf(alt, nextTo);
-          const before = (values.get(fromKey) ?? 0) + (toGroup ? values.get(toKey) ?? 0 : 0);
-          const after = vFrom + vTo;
-          if (after < before - 1e-9) {
-            fromGroup.indices = restFrom;
-            if (toGroup) toGroup.indices = nextTo;
-            else groups.set(toKey, { card: alt, indices: nextTo });
-            if (restFrom.length > 0) values.set(fromKey, vFrom);
-            else {
-              values.delete(fromKey);
-              groups.delete(fromKey);
-            }
-            values.set(toKey, vTo);
-            current += after - before;
-            assign[i] = alt;
-            improved = true;
-            break;
-          }
-        }
-      }
-      if (!improved) break;
-    }
-    this.localSearchBudget = Math.max(0, budget - trials);
-    remember(assign);
-    return current;
-  }
-
-  private defenderOptions(index: number, state: LineState, seat: Seat): (Card | null)[] {
-    const hands = this.handsFor(index, state);
-    const remaining = hands[seat];
-    if (remaining === 0) return [null];
-
-    const values = this.solver.values({
-      hands,
-      leader: state.leader,
-      trick: state.trick,
-      northEntries: state.entries,
-    });
-
-    let best = Infinity;
-    const options: Card[] = [];
-    for (const [card, value] of values) {
-      if (value < best) {
-        best = value;
-        options.length = 0;
-        options.push(card);
-      } else if (value === best) {
-        options.push(card);
-      }
-    }
-    options.sort((a, b) => a - b);
-    return options;
   }
 
   private handsFor(index: number, state: LineState): Hands {
