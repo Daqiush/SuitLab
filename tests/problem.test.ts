@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { countOf, handText } from '../src/core/cards';
+import { countOf, hand, handText } from '../src/core/cards';
 import { SOUTH, solveTricks } from '../src/core/dd';
-import { createProblem, generateProblem, opponentLayouts } from '../src/core/problem';
+import { createProblem, generateProblem, opponentLayouts, problemFromHands } from '../src/core/problem';
 
 function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -12,6 +12,31 @@ function seededRng(seed: number): () => number {
 }
 
 describe('problem generation', () => {
+  it.each([
+    ['KT83', 'AJ74', 4, 0.528261],
+    ['KT83', 'AJ74', 3, 1],
+    ['AKT82', '64', 4, 0.51677],
+    ['AKT82', '64', 3, 0.903727],
+    ['AQ86', '93', 2, 0.743851],
+    ['AQ86', '93', 3, 0.079938],
+  ])('keeps the accepted benchmark for %s opposite %s, target %i', (north, south, target, rate) => {
+    const problem = problemFromHands(hand(north), hand(south), Infinity, SOUTH, target);
+    expect(problem).not.toBeNull();
+    expect(problem!.successRate).toBeCloseTo(rate, 5);
+  });
+
+  it('ranks the accepted opening leads for KT83 opposite AJ74, four tricks', () => {
+    const problem = problemFromHands(hand('KT83'), hand('AJ74'), Infinity, SOUTH, 4);
+    expect(problem).not.toBeNull();
+    const moves = problem!.line!.openingMoves();
+    const southRate = (card: number): number | undefined =>
+      moves.find((move) => !move.fromNorth && move.card === card)?.probability;
+    expect(southRate(12)).toBeCloseTo(0.528261, 5); // A
+    expect(southRate(2)).toBeCloseTo(0.528261, 5); // 4
+    expect(southRate(5)).toBeCloseTo(0.429565, 5); // 7
+    expect(southRate(9)).toBeCloseTo(0.5, 5); // J
+  });
+
   it('enumerates every East/West layout of the missing cards', () => {
     const north = 0b1111; // four low cards
     const south = 0b11110000;

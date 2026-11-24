@@ -121,7 +121,7 @@ export class LineSolver {
 
   probability(): number {
     if (this.total === 0) return 0;
-    this.localSearchBudget = this.exactBudget;
+    this.resetBudgets();
     const belief = this.layouts.map((_, i) => i);
     const value = this.search(belief, this.initialState());
     return value / this.total;
@@ -130,7 +130,7 @@ export class LineSolver {
   /** Honest success probability from a belief set and a position (game hook). */
   probabilityFor(belief: readonly number[], state: LineState): number {
     if (belief.length === 0) return 0;
-    this.localSearchBudget = this.exactBudget;
+    this.resetBudgets();
     const list = belief.slice();
     const total = this.weightOf(list);
     if (total === 0) return 0;
@@ -143,12 +143,16 @@ export class LineSolver {
    * chosen line wins that layout) or betrays (it does not).
    */
   successSet(belief: readonly number[], state: LineState): number[] {
+    this.resetBudgets();
     return this.winSet(belief.slice(), state);
   }
 
   private readonly winMemo = new Map<string, number[]>();
+  /** Defence policy selected when evaluating a belief, indexed by layout. */
+  private readonly defenderPolicies = new Map<string, Map<number, Card | null>>();
   /** Work budget for the exhaustive defender tie-break, reset per entry call. */
   private localSearchBudget = 20000;
+  private exactPartitionBudget = 20000;
   private readonly exactBudget = 20000;
 
   private winSet(belief: number[], state: LineState): number[] {
@@ -196,9 +200,12 @@ export class LineSolver {
 
       result = bestState ? this.winSet(belief, bestState as LineState) : [];
     } else {
+      const policyKey = this.key(belief, normalised);
+      if (!this.defenderPolicies.has(policyKey)) this.defenderValue(belief, normalised, seat);
+      const policy = this.defenderPolicies.get(policyKey);
       const groups = new Map<string, number[]>();
       for (const index of belief) {
-        const card = this.defenderOptions(index, normalised, seat)[0] ?? null;
+        const card = policy?.get(index) ?? this.defenderOptions(index, normalised, seat)[0] ?? null;
         const groupKey = card === null ? 'x' : String(card);
         const list = groups.get(groupKey);
         if (list) list.push(index);
@@ -218,6 +225,7 @@ export class LineSolver {
 
   /** Probability of each legal opening lead (for the opening leader's side). */
   openingMoves(): LineMoveValue[] {
+    this.resetBudgets();
     const belief = this.layouts.map((_, i) => i);
     const state = this.initialState();
     const moves: LineMoveValue[] = [];
@@ -253,6 +261,11 @@ export class LineSolver {
     let sum = 0;
     for (const index of belief) sum += this.weights[index];
     return sum;
+  }
+
+  private resetBudgets(): void {
+    this.localSearchBudget = this.exactBudget;
+    this.exactPartitionBudget = this.exactBudget;
   }
 
   private search(belief: number[], state: LineState): number {
@@ -330,6 +343,13 @@ export class LineSolver {
     }
 
     const assign: (Card | null)[] = options.map((list) => list[0] ?? null);
+    const remember = (choices: readonly (Card | null)[]): void => {
+      if (this.defenderPolicies.size > 400_000) this.defenderPolicies.clear();
+      this.defenderPolicies.set(
+        this.key(belief, state),
+        new Map(belief.map((index, i) => [index, choices[i]])),
+      );
+    };
     const groups = new Map<string, { card: Card | null; indices: number[] }>();
     assign.forEach((card, i) => {
       const key = keyOf(card);
@@ -341,11 +361,59 @@ export class LineSolver {
     for (const [key, group] of groups) values.set(key, valueOf(group.card, group.indices));
     let current = 0;
     for (const value of values.values()) current += value;
-    if (!hasTie) return current;
+    if (!hasTie) {
+      remember(assign);
+      return current;
+    }
 
-    // Local search: move one layout at a time to another of its equal cards
-    // while the declarer's total drops. Only the two touched branches are
-    // re-evaluated, which keeps this cheap enough for large beliefs.
+    // Double-dummy equal cards need not be information-equivalent: the card
+    // shown partitions the hidden layouts, changing declarer's later policy.
+    // For small decision sets compare complete observable partitions, since
+    // changing two layouts together can help even when neither change alone
+    // does. Bound the number of partitions to keep interactive searches fast.
+    let partitions = 1;
+    for (const list of options) {
+      partitions *= list.length;
+      if (partitions > 64) break;
+    }
+    if (partitions <= 64 && partitions <= this.exactPartitionBudget) {
+      this.exactPartitionBudget -= partitions;
+      const partition = new Map<string, number[]>();
+      let minimum = current;
+      const candidate = assign.slice();
+      let bestAssignment = assign.slice();
+      const visit = (position: number): void => {
+        if (position === belief.length) {
+          let sum = 0;
+          for (const [card, indices] of partition) {
+            sum += valueOf(card === 'x' ? null : Number(card), indices);
+            if (sum >= minimum) return;
+          }
+          minimum = sum;
+          bestAssignment = candidate.slice();
+          return;
+        }
+        for (const card of options[position]) {
+          candidate[position] = card;
+          const key = keyOf(card);
+          let group = partition.get(key);
+          if (!group) {
+            group = [];
+            partition.set(key, group);
+          }
+          group.push(belief[position]);
+          visit(position + 1);
+          group.pop();
+          if (group.length === 0) partition.delete(key);
+        }
+      };
+      visit(0);
+      remember(bestAssignment);
+      return minimum;
+    }
+
+    // Larger decisions use local search. Only the two touched observable
+    // branches are re-evaluated for each candidate reassignment.
     let trials = 0;
     const budget = this.localSearchBudget;
     for (let pass = 0; pass < 3 && trials < budget; pass++) {
@@ -386,6 +454,7 @@ export class LineSolver {
       if (!improved) break;
     }
     this.localSearchBudget = Math.max(0, budget - trials);
+    remember(assign);
     return current;
   }
 
