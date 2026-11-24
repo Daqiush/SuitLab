@@ -1,5 +1,6 @@
 import type { Card } from './cards';
 import type { Hands, Seat } from './dd';
+import type { GameCommand, GameViewData } from './game-host';
 import type { ForcedStep, LineSolverSnapshot } from './line';
 import type { TargetKind } from './problem';
 
@@ -49,12 +50,15 @@ export type SolverRequest =
   | { type: 'generate-random'; requestId: number; seed: number }
   | { type: 'measure-line'; requestId: number; input: MeasureLineInput }
   | { type: 'defender-classes'; requestId: number; solverId: number }
+  | { type: 'game-view'; requestId: number; solverId: number }
+  | { type: 'game-command'; requestId: number; solverId: number; command: GameCommand }
   | { type: 'cancel'; requestId: number };
 
 export type SolverResponse =
   | { type: 'completed'; requestId: number; solverId: number; problem: ProblemPayload | null }
   | { type: 'line-rate'; requestId: number; rate: number }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
+  | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }
   | { type: 'cancelled'; requestId: number }
   | { type: 'failed'; requestId: number; error: string };
@@ -66,6 +70,7 @@ export function isTerminalSolverResponse(value: unknown): value is SolverRespons
     type === 'completed' ||
     type === 'line-rate' ||
     type === 'defender-classes' ||
+    type === 'game-view' ||
     type === 'timed-out' ||
     type === 'cancelled' ||
     type === 'failed'

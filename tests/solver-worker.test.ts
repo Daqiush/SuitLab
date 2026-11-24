@@ -7,6 +7,7 @@ import {
   defaultSolverDeps,
   handleSolverRequest,
   type SolvedDeal,
+  type SolverRegistry,
   type SolverWorkerDeps,
 } from '../src/solver.worker';
 import type { ProblemPayload } from '../src/core/solver-protocol';
@@ -96,7 +97,12 @@ describe('solver worker endpoint', () => {
   });
 
   it('routes a measure request to the solver registry', () => {
-    const registry = { store: vi.fn(() => 1), measure: vi.fn(() => 0.5), classes: vi.fn(() => []) };
+    const registry = {
+      store: vi.fn(() => 1),
+      measure: vi.fn(() => 0.5),
+      classes: vi.fn(() => []),
+      host: vi.fn(),
+    } as unknown as SolverRegistry;
     const input = { solverId: 3, steps: [], consistent: [0, 1] };
     const response = handleSolverRequest(
       { type: 'measure-line', requestId: 12, input },

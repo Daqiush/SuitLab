@@ -277,22 +277,17 @@ AKT83|52: 出题 4.6 s  options 0 ms           play#1  98 ms   play#2  2.4 s
 
 ### 遗留：把棋局引擎移入 Worker
 
-**问题**：`play()` 仍有主线程计算——`successSet(possible, after)`（判断合作/背叛）与 `bestRate()`（判断是否最优）各一次前沿求解，加上 `choiceForDefence()` 里对每个候选牌 × 每个分布调用 `DoubleDummySolver.solve()`。对 128 布局的牌型，**第一次走到新状态**仍要等约 11 秒；同状态重复点击已被记忆覆盖。
+**进度（2026-11-24 第三节）**：第 1、2 步已完成并测试通过，界面仍走本地引擎，所以这一步是纯增量、无回归风险。
 
-**目标**：点击永不等待；Worker 在玩家思考时预热下一状态。
+- `src/core/game-host.ts`：`GameHost` + `GameCommand` + `GameViewData`。`GameViewData` 覆盖 UI 需要的一切（手牌、`legalMoves`、`tricks`、`tricksNS`、`northEntries`、`status`、`message`、`deviation`、`bestWinRate`、`measuredRate`、`awaitingClear`、`hasMoreBranches`…），全部可结构化克隆（测试里用 `structuredClone` 校验）。
+- 协议：`game-view`（取当前视图）/`game-command`（`play | clear | undo | restart | branch`）→ 响应 `game-view`；Worker 的 `SolverRegistry.host(solverId)` 惰性创建并以 `solverId` 缓存该局的 `GameHost`。
+- 测试 `tests/game-host.test.ts`：整局驱动（含逐墩收牌、打满整门花色）、`awaitingClear` 期间不提供着法、以及"经 Worker 协议拿到的视图与本地 `GameHost` 一致"。
 
-**设计**（不需要改判分逻辑，只搬执行位置）：
+**还差**：第 3 步（`main.ts` 改为命令转发 + 按视图渲染，删除页面里的 `Game`）、第 4 步（每次出完视图后预热当前节点各着法）、第 5 步（等价类改在 Worker 内直接调用）、第 6 步（浏览器整局验收）。第 3 步是风险最大的一步，建议连同 `tests/game*.test.ts` 的调用形态一起改，不要提交中间态。
 
-1. `solver-protocol.ts` 新增命令/响应：
-   - 请求：`{ type: 'game-new', problem }`、`{ type: 'game-command', command }`（`play | clear | undo | restart | branch | remeasure`）；
-   - 响应：`{ type: 'game-view', view }`，其中 `view` 是可结构化克隆的展示数据（南北手牌、`legalMoves()`、`tricks`、`tricksNS`、`northEntries`、`status`、`message`、`deviation`、`measuredRate`、可选 `history`）。
-2. Worker 侧持有唯一 `Game` 实例与预热好的 `LineSolver`（现在页面里的那份 `LineSolver.fromSnapshot` 可以不再实例化，省一份记忆）。
-3. `main.ts` 变成"输入转发 + 渲染"：所有按钮走 `session.command(...)`，收到 `game-view` 后 `render(view)`；本地不再有 `Game`。
-4. 预热：Worker 在每次 `game-view` 之后，对当前节点的每个合法着法算一次 `bestRate`/`successSet`（本来就都在它的记忆里），玩家点击时命中记忆即可瞬时返回。
-5. 等价类仍然惰性计算，但改为在 Worker 内部直接调用，不再走协议。
-6. 需要保持的行为：一墩打完点击收牌、`回退一张牌`、`下一分支`（并列分支顺序不变）、失败只在打完所有墩后给结论、`AGENTS.md` 的文案规则。
+**为什么值得做**：`play()` 仍有主线程计算——`successSet(possible, after)`（判断合作/背叛）与 `bestRate()`（判断是否最优）各一次前沿求解，加上 `choiceForDefence()` 里对每个候选牌 × 每个分布调用 `DoubleDummySolver.solve()`。对 128 布局的牌型，**第一次走到新状态**仍要等约 11 秒（同状态重复点击已被记忆覆盖）；终局那次测量最长约 10 秒（期间显示 `—`）。
 
-**验收**：`AKT83|5` 与 `AKT83|52` 的每次点击（含第一次到新状态）都在约 100 ms 内返回；`tests/game*.test.ts` 迁到"命令 → 视图"的调用形态后仍全绿；浏览器走完一整局无控制台报错。
+**设计要点**：Worker 侧持唯一 `Game` 实例与预热好的 `LineSolver`；页面不再实例化 `LineSolver`（省一份记忆）。`Main` 变成"输入转发 + 渲染"。预热：Worker 在每次出完视图后，对当前节点每个合法着法算一次 `bestRate`/`successSet`，玩家点击时命中记忆即可瞬时返回。注意保持：一墩打完点击收牌（含最后一墩）、`回退一张牌`、`下一分支`（并列顺序不变）、失败只在打完后给结论、`AGENTS.md` 文案规则。
 
-**风险**：`Game` 的 `history`/快照要跨线程保持；`Math.random()` 的并列分支随机化会改成 Worker 内随机（沿用现有 seed 策略即可）；`game.test.ts` 等 5 个测试文件需要改调用形态。
+**风险**：跨线程的 `history`/快照要保持；`Math.random()` 的并列分支随机化会改成 Worker 内随机（沿用现有 seed 策略）；`game.test.ts`、`game-collect.test.ts`、`game-history.test.ts`、`game-metric.test.ts` 需要改调用形态。
 

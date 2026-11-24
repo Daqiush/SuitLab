@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Solver worker endpoint.
  *
  * Exact solving is CPU-bound, so it runs off the main thread. The endpoint is
@@ -12,9 +12,10 @@
  * re-solving from scratch on the main thread.
  */
 
-import { generateProblem, problemFromHands, problemToPayload, type Problem } from './core/problem';
+import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { defenderEquivalenceClasses } from './core/equivalence';
+import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
 import type { Card } from './core/cards';
 import type {
@@ -63,20 +64,37 @@ export interface SolverRegistry {
   measure(input: MeasureLineInput): number;
   /** Defender equivalence classes, computed on first request and cached. */
   classes(solverId: number): [Card, Card[]][];
+  /** The deal's engine, hosted here so the UI never solves on its own thread. */
+  host(solverId: number): GameHost;
 }
 
 export function createSolverRegistry(): SolverRegistry {
   const solvers = new Map<
     number,
-    { solver: LineSolver; payload: ProblemPayload; classes: [Card, Card[]][] | null }
+    {
+      solver: LineSolver;
+      payload: ProblemPayload;
+      classes: [Card, Card[]][] | null;
+      host: GameHost | null;
+    }
   >();
   let nextId = 1;
 
   return {
     store(solver, payload) {
       const id = nextId++;
-      solvers.set(id, { solver, payload, classes: null });
+      solvers.set(id, { solver, payload, classes: null, host: null });
       return id;
+    },
+    host(solverId) {
+      const entry = solvers.get(solverId);
+      if (!entry) throw new Error(`unknown solverId: ${solverId}`);
+      if (entry.host === null) {
+        // The host keeps its own warmed solver: the engine wants the deal's
+        // problem object, and the snapshot restore is cheap compared to a solve.
+        entry.host = new GameHost(problemFromPayload(entry.payload));
+      }
+      return entry.host;
     },
     measure(input) {
       const entry = solvers.get(input.solverId);
@@ -151,6 +169,18 @@ export function handleSolverRequest(
           type: 'defender-classes',
           requestId: request.requestId,
           classes: registry.classes(request.solverId),
+        };
+      case 'game-view':
+        return {
+          type: 'game-view',
+          requestId: request.requestId,
+          view: registry.host(request.solverId).view(),
+        };
+      case 'game-command':
+        return {
+          type: 'game-view',
+          requestId: request.requestId,
+          view: registry.host(request.solverId).command(request.command),
         };
       case 'cancel':
         return { type: 'cancelled', requestId: request.requestId };
