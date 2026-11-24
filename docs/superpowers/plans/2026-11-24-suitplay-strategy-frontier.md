@@ -44,10 +44,10 @@
 - Create: `src/core/strategy-frontier.ts`
 - Create: `tests/strategy-frontier.test.ts`
 
-- [ ] Write the Q/J conditional-strategy test with weights 2.83, 2.83, and 3.39: both-finesse scores 5.66, both-drop scores 3.39, and either hybrid scores 2.83.
-- [ ] Run the test and verify failure because the evaluator is absent.
-- [ ] Implement terminal vectors, full declarer conditional policies, adversarial East/West card choice per layout, and memoization for the synthetic adapter.
-- [ ] Verify that misleading defence survives and commit.
+- [x] Write the Q/J conditional-strategy test with weights 2.83, 2.83, and 3.39: both-finesse scores 5.66, both-drop scores 3.39, and either hybrid scores 2.83.
+- [x] Run the test and verify failure because the evaluator is absent.
+- [x] Implement terminal vectors, full declarer conditional policies, and adversarial East/West card choice per overlapping layout.
+- [x] Verify that misleading defence survives and commit.
 
 ### Task 4: Connect `LineSolver`
 
