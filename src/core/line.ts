@@ -121,6 +121,12 @@ export function totalLayoutWeight(weights: readonly number[]): number {
   return weights.reduce((a, b) => a + b, 0);
 }
 
+/**
+ * Cap on the frontier memo. It has to be generous: reaching it must never throw
+ * away a hand's warm work (see `evictOldest`).
+ */
+const MEMO_LIMIT = 500_000;
+
 export class LineSolver {
   private readonly weights: number[];
   private readonly total: number;
@@ -452,9 +458,21 @@ export class LineSolver {
       ? this.frontierNorthSouth(belief, normalised, seat)
       : this.frontierDefender(belief, normalised, seat);
 
-    if (this.frontierMemo.size > 200_000) this.frontierMemo.clear();
+    // The memo must survive for the whole life of the problem: rebuilding a
+    // frontier for one hand costs seconds to minutes. Past the limit we drop the
+    // oldest tenth instead of throwing everything away.
+    if (this.frontierMemo.size >= MEMO_LIMIT) this.evictOldest();
     this.frontierMemo.set(key, result);
     return result;
+  }
+
+  private evictOldest(): void {
+    const drop = Math.max(1, Math.ceil(this.frontierMemo.size / 10));
+    let removed = 0;
+    for (const key of this.frontierMemo.keys()) {
+      this.frontierMemo.delete(key);
+      if (++removed >= drop) break;
+    }
   }
 
   private terminalEvaluation(belief: readonly number[], outcome: 0 | 1): StrategyEval {

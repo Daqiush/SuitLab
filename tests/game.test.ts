@@ -46,7 +46,9 @@ describe('game engine', () => {
       const bad = options.find((o) => !o.optimal);
       if (!bad) continue;
       game.play(bad.fromNorth, bad.card);
-      // The slip is recorded, but the deal is played out first.
+      // The slip is recorded by the metric, which the UI measures in the worker;
+      // here we run the same routine directly.
+      game.applyMeasuredRate(game.measureRate());
       expect(game.deviation).not.toBeNull();
       expect(game.status).toBe('playing');
       for (let step = 0; step < 20 && game.status === 'playing'; step++) {

@@ -157,6 +157,10 @@ export class Game {
   private priorWins: Set<number> | null = null;
   private layoutWeightsCache: number[] | null = null;
   private bestRateCache: { key: string; value: number } | null = null;
+  /** Bumped whenever the scripted belief changes, so caches key on it. */
+  private beliefVersion = 0;
+  /** Last `options()` result, keyed by belief version plus visible state. */
+  private optionsCache: { key: string; value: MoveOption[] } | null = null;
   /** Last measured exposed-line rate (set by the worker result or locally). */
   measuredRate: number | null = null;
   /** Rate the current move started from, for the deviation message. */
@@ -182,6 +186,7 @@ export class Game {
     this.northEntries = problem.northEntries;
     this.leader = problem.openingLeader;
     this.possible = problem.layouts.map((_, i) => i);
+    this.beliefVersion += 1;
     this.consistent = problem.layouts.map((_, i) => i);
   }
 
@@ -197,6 +202,7 @@ export class Game {
     this.tricksPlayed = 0;
     this.northEntries = this.problem.northEntries;
     this.possible = this.problem.layouts.map((_, i) => i);
+    this.beliefVersion += 1;
     this.consistent = this.problem.layouts.map((_, i) => i);
     this.status = 'playing';
     this.message = '';
@@ -262,6 +268,7 @@ export class Game {
     this.tricksPlayed = snapshot.tricksPlayed;
     this.northEntries = snapshot.northEntries;
     this.possible = [...snapshot.possible];
+    this.beliefVersion += 1;
     this.consistent = [...snapshot.consistent];
     this.status = snapshot.status;
     this.message = snapshot.message;
@@ -361,9 +368,18 @@ export class Game {
     );
   }
 
-  /** All legal North/South moves, with the survival count for each. */
+  /**
+   * All legal North/South moves, with the survival count for each.
+   *
+   * One frontier evaluation per card: expensive, so the result is cached per
+   * decision (see `optionsCache`) and the UI reads `legalMoves()` for rendering.
+   */
   options(): MoveOption[] {
     if (!this.northSouthToPlay) return [];
+    const key = `${this.beliefVersion}|${this.nodeSignature()}`;
+    if (this.optionsCache !== null && this.optionsCache.key === key) {
+      return this.optionsCache.value;
+    }
 
     const seat = this.currentSeat;
     const raw: { fromNorth: boolean; entryLead: boolean; freeLeadFromSouth: boolean; card: Card }[] = [];
@@ -404,17 +420,47 @@ export class Game {
 
     const best = Math.max(...options.map((o) => o.wins), 0);
     for (const option of options) option.optimal = option.wins === best;
+    this.optionsCache = { key, value: options };
     return options;
   }
 
-  play(fromNorth: boolean, card: Card): void {
-    if (this.status !== 'playing') return;
-    const options = this.options();
-    const option = options.find((o) => o.fromNorth === fromNorth && o.card === card);
-    if (!option) throw new Error(`illegal North/South card: ${card}`);
-    this.history.push(this.capture());
-    const rateBefore = this.measuredRate ?? this.measureRate();
-    const decision: LineState = {
+  /**
+   * The cards the player may play right now, with no rate computation at all:
+   * this is what the UI renders, so a click never waits for the solver.
+   */
+  legalMoves(): { fromNorth: boolean; card: Card; entryLead: boolean }[] {
+    if (!this.northSouthToPlay) return [];
+    const seat = this.currentSeat;
+    const moves: { fromNorth: boolean; card: Card; entryLead: boolean }[] = [];
+    for (const card of cardsOf(seat === NORTH ? this.north : this.south)) {
+      moves.push({ fromNorth: seat === NORTH, card, entryLead: false });
+    }
+    if (this.canLeadFromNorth) {
+      for (const card of cardsOf(this.north)) {
+        moves.push({ fromNorth: true, card, entryLead: true });
+      }
+    }
+    if (this.canLeadFromSouth) {
+      for (const card of cardsOf(this.south)) {
+        moves.push({ fromNorth: false, card, entryLead: false });
+      }
+    }
+    return moves;
+  }
+
+  /**
+   * Best attainable rate for the decision on the table. One memoised frontier
+   * evaluation covers every alternative at once, so `play()` no longer has to
+   * enumerate (and rate) each candidate card.
+   */
+  bestRate(): number {
+    if (!this.northSouthToPlay) return 0;
+    return this.line.probabilityFor(this.consistent, this.currentNodeState());
+  }
+
+  /** The state of the decision now on the table. */
+  private currentNodeState(): LineState {
+    return {
       south: this.south,
       north: this.north,
       westPlayed: this.westPlayed,
@@ -425,6 +471,29 @@ export class Game {
       tricksNS: this.tricksNS,
       tricksPlayed: this.tricksPlayed,
     };
+  }
+
+  /** Visible-state signature of the decision on the table (cache key). */
+  private nodeSignature(): string {
+    return this.line.visibleSignature(this.currentNodeState(), this.defenderClassOf());
+  }
+
+  play(fromNorth: boolean, card: Card): void {
+    if (this.status !== 'playing') return;
+    const seat = this.currentSeat;
+    const hand = fromNorth ? this.north : this.south;
+    if (!isNorthSouthSeat(seat) || (hand & (1 << card)) === 0) {
+      throw new Error(`illegal North/South card: ${card}`);
+    }
+    const entryLead = fromNorth && seat === SOUTH && this.canLeadFromNorth;
+    const freeLeadFromSouth = !fromNorth && seat === NORTH && this.canLeadFromSouth;
+    if (fromNorth !== (seat === NORTH) && !entryLead && !freeLeadFromSouth) {
+      throw new Error(`illegal North/South card: ${card}`);
+    }
+
+    this.history.push(this.capture());
+    const rateBefore = this.measuredRate ?? this.measureRate();
+    const decision = this.currentNodeState();
     const observed = this.observedDefenderCardInTrick();
     this.exposedPath.push({
       signature: this.line.visibleSignature(decision, this.defenderClassOf()),
@@ -433,12 +502,13 @@ export class Game {
       classMembers: observed === null ? [] : [observed],
     });
 
-    const bestWins = Math.max(...options.map((o) => o.wins), 0);
+    const { wins } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
+    const bestWins = this.bestRate() * Math.max(this.consistent.length, 1);
     // Even when no layout can still reach the target the deal is played out:
     // the verdict is only given once the suit is finished (or North runs out
     // of entries with a void South), never on a single intermediate card.
 
-    const ctx = this.contextFor(fromNorth, option.entryLead, option.freeLeadFromSouth, card);
+    const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
     const afterState: LineState = {
       south: ctx.south,
       north: ctx.north,
@@ -451,7 +521,7 @@ export class Game {
     };
     const winning = this.line.successSet(this.possible, afterState);
 
-    if (option.wins < bestWins) {
+    if (wins < bestWins - 1e-9) {
       // Record the slip and play on: the deal is pinned to a layout that this
       // line cannot win, and the verdict is given after the last trick. The
       // rates themselves come from the exposed-line metric after the move.
@@ -461,8 +531,8 @@ export class Game {
       } else {
         const fallback = this.losingLayoutFor(
           fromNorth,
-          option.entryLead,
-          option.freeLeadFromSouth,
+          entryLead,
+          freeLeadFromSouth,
           card,
           this.possible,
         );
@@ -473,11 +543,12 @@ export class Game {
       this.possible = winning.length > 0 ? winning : this.possible;
     }
     if (this.refutation != null) this.possible = [this.refutation];
+    this.beliefVersion += 1;
 
-    if (option.entryLead) {
+    if (entryLead) {
       this.leader = NORTH;
       this.northEntries -= 1;
-    } else if (option.freeLeadFromSouth) {
+    } else if (freeLeadFromSouth) {
       this.leader = SOUTH;
     }
     this.pushCard(fromNorth ? NORTH : SOUTH, card);
@@ -860,6 +931,7 @@ export class Game {
         (this.defenderRemaining(layoutIndex, seat) & (1 << card)) !== 0;
       this.possible = this.possible.filter(holds);
       this.consistent = this.consistent.filter(holds);
+      this.beliefVersion += 1;
       if (seat === WEST) this.westPlayed |= 1 << card;
       else this.eastPlayed |= 1 << card;
     } else {
@@ -867,6 +939,7 @@ export class Game {
         this.defenderRemaining(layoutIndex, seat) === 0;
       this.possible = this.possible.filter(isVoid);
       this.consistent = this.consistent.filter(isVoid);
+      this.beliefVersion += 1;
     }
     this.pushCard(seat, card);
   }

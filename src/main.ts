@@ -42,6 +42,8 @@ const cancelEl = $<HTMLButtonElement>('cancel-solve');
 let problem: Problem | null = null;
 let game: Game | null = null;
 let currentOptions: MoveOption[] = [];
+/** Legal moves for the current decision (cheap; no rates). */
+let currentMoves: { fromNorth: boolean; card: Card; entryLead: boolean }[] = [];
 let showHint = false;
 let busy = false;
 let dealIndex = 0;
@@ -167,6 +169,11 @@ function optionFor(fromNorth: boolean, card: Card): MoveOption | undefined {
   return currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
 }
 
+/** Cheap legality lookup: never triggers a solver run. */
+function moveFor(fromNorth: boolean, card: Card): { entryLead: boolean } | undefined {
+  return currentMoves.find((move) => move.fromNorth === fromNorth && move.card === card);
+}
+
 function renderHand(seat: 'north' | 'south', mask: number, container: HTMLElement): void {
   const seatId = seat === 'north' ? '北 · North' : '南 · South';
   container.replaceChildren(seatLabel(seatId));
@@ -176,16 +183,17 @@ function renderHand(seat: 'north' | 'south', mask: number, container: HTMLElemen
 
   const cards = cardsOf(mask).sort((a, b) => b - a);
   cards.forEach((card, index) => {
-    const option = optionFor(seat === 'north', card);
+    const move = moveFor(seat === 'north', card);
+    const option = showHint ? optionFor(seat === 'north', card) : undefined;
     const classes: string[] = [];
-    if (option) classes.push('legal');
-    if (option?.entryLead) classes.push('entry-card');
-    if (option && showHint && option.optimal) classes.push('hint');
+    if (move) classes.push('legal');
+    if (move?.entryLead) classes.push('entry-card');
+    if (option && option.optimal) classes.push('hint');
 
     const button = makeButton(
       card,
       classes.join(' '),
-      option ? () => void playCard(seat === 'north', card) : undefined,
+      move ? () => void playCard(seat === 'north', card) : undefined,
     );
     button.style.setProperty('--i', String(index));
     handDiv.append(button);
@@ -414,10 +422,13 @@ function renderHistory(): void {
 function render(): void {
   if (!problem || !game) return;
 
-  currentOptions = game.status === 'playing' ? game.options() : [];
+  // Rendering only needs legality, which is cheap; the rated move list (and its
+  // one solver run per card) is only paid for when the hint is on.
+  currentMoves = game.status === 'playing' ? game.legalMoves() : [];
+  currentOptions = showHint && game.status === 'playing' ? game.options() : [];
 
-  if (game.status === 'playing' && game.northSouthToPlay && currentOptions.length === 0) {
-    fileReport('没有合法出牌但牌局仍在进行', new Error('empty options'));
+  if (game.status === 'playing' && game.northSouthToPlay && currentMoves.length === 0) {
+    fileReport('没有合法出牌但牌局仍在进行', new Error('empty legal moves'));
     return;
   }
 
@@ -439,8 +450,7 @@ function render(): void {
 
 async function playCard(fromNorth: boolean, card: Card): Promise<void> {
   if (!game || game.status !== 'playing' || busy) return;
-  const option = currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
-  if (!option) return;
+  if (!moveFor(fromNorth, card)) return;
 
   try {
     game.play(fromNorth, card);
@@ -472,7 +482,6 @@ function setHint(enabled: boolean): void {
   showHint = enabled;
   ($('hint') as HTMLButtonElement).textContent = enabled ? '隐藏提示' : '提示';
 }
-
 function syncStatToggles(): void {
   const pairs: [string, boolean][] = [
     ['toggle-rate', statVisibility.rate],
