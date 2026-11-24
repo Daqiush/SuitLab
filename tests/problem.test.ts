@@ -15,7 +15,7 @@ describe('problem generation', () => {
   it.each([
     ['KT83', 'AJ74', 4, 0.528261],
     ['KT83', 'AJ74', 3, 1],
-    ['AKT82', '64', 4, 0.51677],
+    ['AKT82', '64', 4, 0.500621],
     ['AKT82', '64', 3, 0.903727],
     ['AQ86', '93', 2, 0.743851],
     ['AQ86', '93', 3, 0.079938],
@@ -23,6 +23,12 @@ describe('problem generation', () => {
     const problem = problemFromHands(hand(north), hand(south), Infinity, SOUTH, target);
     expect(problem).not.toBeNull();
     expect(problem!.successRate).toBeCloseTo(rate, 5);
+  });
+
+  it('does not splice SuitPlay A and B lines for AT98 opposite K432', () => {
+    const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
+    expect(problem).not.toBeNull();
+    expect(problem!.successRate).toBeCloseTo(0.090435, 5);
   });
 
   it('ranks the accepted opening leads for KT83 opposite AJ74, four tricks', () => {
