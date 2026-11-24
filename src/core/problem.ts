@@ -312,32 +312,9 @@ function toProblem(
   const successRate = moves.length > 0 ? Math.max(...moves.map((move) => move.probability)) : 0;
   if (target <= 0 || successRate <= 0) return null;
 
-  // Defender cards that never distinguish a line (SuitPlay renders them as x);
-  // 下一分支 and the exposed-line metric both need them.
-  const targets = [target - 1, target, target + 1].filter(
-    (value) => value >= 1 && value <= analysis.roundLimit,
-  );
-  const weights = layoutWeights(north, south, analysis.layouts);
-  const state: LineState = {
-    south,
-    north,
-    westPlayed: 0,
-    eastPlayed: 0,
-    leader: openingLeader,
-    trick: [],
-    entries: northEntries,
-    tricksNS: 0,
-    tricksPlayed: 0,
-  };
-  const classIds = defenderEquivalenceClasses(analysis.layouts, weights, state, { targets });
-  const defenderClasses = new Map<Card, number[]>();
-  for (const [card, id] of classIds) {
-    defenderClasses.set(
-      card,
-      id.split(',').map((value) => Number(value)),
-    );
-  }
-
+  // The defender equivalence classes are *not* computed here: they cost seconds
+  // and are only needed once a defender has shown a card, so the worker adds
+  // them lazily after the deal is on screen (see `defender-classes`).
   return {
     north,
     south,
@@ -350,7 +327,6 @@ function toProblem(
     layoutCount: analysis.layouts.length,
     layouts: analysis.layouts,
     ddValues: analysis.dd,
-    defenderClasses,
     line,
   };
 }

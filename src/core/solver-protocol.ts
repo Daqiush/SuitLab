@@ -48,11 +48,13 @@ export type SolverRequest =
   | { type: 'solve-manual'; requestId: number; input: ManualSolveInput }
   | { type: 'generate-random'; requestId: number; seed: number }
   | { type: 'measure-line'; requestId: number; input: MeasureLineInput }
+  | { type: 'defender-classes'; requestId: number; solverId: number }
   | { type: 'cancel'; requestId: number };
 
 export type SolverResponse =
   | { type: 'completed'; requestId: number; solverId: number; problem: ProblemPayload | null }
   | { type: 'line-rate'; requestId: number; rate: number }
+  | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'timed-out'; requestId: number }
   | { type: 'cancelled'; requestId: number }
   | { type: 'failed'; requestId: number; error: string };
@@ -63,6 +65,7 @@ export function isTerminalSolverResponse(value: unknown): value is SolverRespons
   return (
     type === 'completed' ||
     type === 'line-rate' ||
+    type === 'defender-classes' ||
     type === 'timed-out' ||
     type === 'cancelled' ||
     type === 'failed'

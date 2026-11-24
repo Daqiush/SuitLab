@@ -1,5 +1,6 @@
-﻿import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { hand } from '../src/core/cards';
+import type { Card } from '../src/core/cards';
 import { SOUTH } from '../src/core/dd';
 import { LineSolver } from '../src/core/line';
 import type { Problem } from '../src/core/problem';
@@ -53,6 +54,11 @@ class DeferredRequester implements SolverRequester {
     resolve: (rate: number) => void;
     reject: (error: Error) => void;
   }> = [];
+  readonly pendingClasses: Array<{
+    solverId: number;
+    resolve: (classes: [Card, Card[]][]) => void;
+    reject: (error: Error) => void;
+  }> = [];
   cancelCount = 0;
 
   solveManual(input: ManualSolveInput): Promise<SolvedProblem | null> {
@@ -70,6 +76,12 @@ class DeferredRequester implements SolverRequester {
   measureLine(input: MeasureLineInput): Promise<number> {
     return new Promise((resolve, reject) => {
       this.pendingMeasure.push({ input, resolve, reject });
+    });
+  }
+
+  defenderClasses(solverId: number): Promise<[Card, Card[]][]> {
+    return new Promise((resolve, reject) => {
+      this.pendingClasses.push({ solverId, resolve, reject });
     });
   }
 

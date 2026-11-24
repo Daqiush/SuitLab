@@ -13,8 +13,10 @@
  */
 
 import { generateProblem, problemFromHands, problemToPayload, type Problem } from './core/problem';
-import type { LineSolver } from './core/line';
+import { layoutWeights, type LineSolver, type LineState } from './core/line';
+import { defenderEquivalenceClasses } from './core/equivalence';
 import { mulberry32 } from './core/rng';
+import type { Card } from './core/cards';
 import type {
   ManualSolveInput,
   MeasureLineInput,
@@ -59,16 +61,21 @@ export function defaultSolverDeps(): SolverWorkerDeps {
 export interface SolverRegistry {
   store(solver: LineSolver, payload: ProblemPayload): number;
   measure(input: MeasureLineInput): number;
+  /** Defender equivalence classes, computed on first request and cached. */
+  classes(solverId: number): [Card, Card[]][];
 }
 
 export function createSolverRegistry(): SolverRegistry {
-  const solvers = new Map<number, { solver: LineSolver; payload: ProblemPayload }>();
+  const solvers = new Map<
+    number,
+    { solver: LineSolver; payload: ProblemPayload; classes: [Card, Card[]][] | null }
+  >();
   let nextId = 1;
 
   return {
     store(solver, payload) {
       const id = nextId++;
-      solvers.set(id, { solver, payload });
+      solvers.set(id, { solver, payload, classes: null });
       return id;
     },
     measure(input) {
@@ -77,6 +84,33 @@ export function createSolverRegistry(): SolverRegistry {
       // Denominator is every layout; ruled-out branches just keep playing
       // optimally because the forced cards do not match there.
       return entry.solver.rateAlongPath(input.steps);
+    },
+    classes(solverId) {
+      const entry = solvers.get(solverId);
+      if (!entry) throw new Error(`unknown solverId: ${solverId}`);
+      if (entry.classes !== null) return entry.classes;
+      const { payload } = entry;
+      const targets = [payload.target - 1, payload.target, payload.target + 1].filter(
+        (value) => value >= 1 && value <= payload.roundLimit,
+      );
+      const state: LineState = {
+        south: payload.south,
+        north: payload.north,
+        westPlayed: 0,
+        eastPlayed: 0,
+        leader: payload.openingLeader,
+        trick: [],
+        entries: payload.northEntries,
+        tricksNS: 0,
+        tricksPlayed: 0,
+      };
+      const weights = layoutWeights(payload.north, payload.south, payload.layouts);
+      const ids = defenderEquivalenceClasses(payload.layouts, weights, state, { targets });
+      entry.classes = [...ids.entries()].map(([card, id]) => [
+        card,
+        id.split(',').map((value) => Number(value)),
+      ]);
+      return entry.classes;
     },
   };
 }
@@ -111,6 +145,12 @@ export function handleSolverRequest(
           type: 'line-rate',
           requestId: request.requestId,
           rate: registry.measure(request.input),
+        };
+      case 'defender-classes':
+        return {
+          type: 'defender-classes',
+          requestId: request.requestId,
+          classes: registry.classes(request.solverId),
         };
       case 'cancel':
         return { type: 'cancelled', requestId: request.requestId };

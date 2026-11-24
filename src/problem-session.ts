@@ -5,6 +5,7 @@
  */
 
 import { problemFromPayload, type Problem } from './core/problem';
+import type { Card } from './core/cards';
 import type { ManualSolveInput, MeasureLineInput } from './core/solver-protocol';
 import { SolverCancelledError, type SolvedProblem } from './solver-client';
 
@@ -12,6 +13,7 @@ export interface SolverRequester {
   solveManual(input: ManualSolveInput): Promise<SolvedProblem | null>;
   generateRandom(): Promise<SolvedProblem>;
   measureLine(input: MeasureLineInput): Promise<number>;
+  defenderClasses(solverId: number): Promise<[Card, Card[]][]>;
   cancel(): void;
 }
 
@@ -66,6 +68,26 @@ export class ProblemSession {
     } catch (error) {
       this.options.onError?.(error);
       return null;
+    }
+  }
+
+  /**
+   * Fetch the deal's defender equivalence classes in the background: they cost
+   * seconds, so the deal lands first and this fills them in when ready.
+   */
+  async loadDefenderClasses(): Promise<boolean> {
+    const solverId = this.problem?.solverId;
+    if (solverId === undefined || this.problem?.defenderClasses) return false;
+    try {
+      const classes = await this.requester.defenderClasses(solverId);
+      if (!this.problem || this.problem.solverId !== solverId) return false;
+      this.problem.defenderClasses = new Map(
+        classes.map(([card, members]) => [card, [...members]]),
+      );
+      return true;
+    } catch (error) {
+      this.options.onError?.(error);
+      return false;
     }
   }
 

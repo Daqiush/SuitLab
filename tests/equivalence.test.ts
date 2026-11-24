@@ -3,7 +3,8 @@ import { Card, hand, handText } from '../src/core/cards';
 import { NORTH, SOUTH } from '../src/core/dd';
 import { classOf, defenderEquivalenceClasses } from '../src/core/equivalence';
 import { layoutWeights, type LineState } from '../src/core/line';
-import { opponentLayouts, problemFromHands } from '../src/core/problem';
+import { opponentLayouts, problemFromHands, problemToPayload } from '../src/core/problem';
+import { createSolverRegistry } from '../src/solver.worker';
 
 /**
  * The grouping is taken from SuitPlay's West-East table:
@@ -63,17 +64,20 @@ describe('defender equivalence (SuitPlay grouping)', () => {
   );
 
   it(
-    'ships the classes with the problem so 下一分支 can skip equivalent cards',
+    'is computed lazily by the worker, so the deal never waits for it',
     () => {
       const problem = problemFromHands(hand('AKT83'), hand('52'), Infinity, NORTH, 4);
       expect(problem).not.toBeNull();
-      const classes = problem!.defenderClasses;
-      expect(classes).toBeDefined();
+      expect(problem!.defenderClasses).toBeUndefined(); // not part of the deal
 
-      expect(text(classes!.get(5 as Card) ?? [])).toBe('764'); // the seven's class
-      expect(text(classes!.get(4 as Card) ?? [])).toBe('764'); // the six
-      expect(text(classes!.get(2 as Card) ?? [])).toBe('764'); // the four
-      expect(text(classes!.get(7 as Card) ?? [])).toBe('9'); // the nine stands alone
+      const registry = createSolverRegistry();
+      const solverId = registry.store(problem!.line!, problemToPayload(problem!));
+      const classes = new Map<Card, Card[]>(registry.classes(solverId));
+
+      expect(text(classes.get(5 as Card) ?? [])).toBe('764'); // the seven's class
+      expect(text(classes.get(4 as Card) ?? [])).toBe('764'); // the six
+      expect(text(classes.get(2 as Card) ?? [])).toBe('764'); // the four
+      expect(text(classes.get(7 as Card) ?? [])).toBe('9'); // the nine stands alone
     },
     300_000,
   );

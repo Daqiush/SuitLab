@@ -537,6 +537,14 @@ function installProblem(built: Problem, fixedUrl: boolean): void {
   syncDealInputs();
   syncUrl(fixedUrl);
   render();
+  void loadDefenderClasses();
+}
+
+/** Fill in the deal's equivalence classes once the worker has computed them. */
+async function loadDefenderClasses(): Promise<void> {
+  if (!problem || problem.defenderClasses) return;
+  const loaded = await session.loadDefenderClasses();
+  if (loaded) void refreshRate();
 }
 
 function syncDealInputs(): void {

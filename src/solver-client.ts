@@ -15,6 +15,7 @@ import {
   type SolverRequest,
   type SolverResponse,
 } from './core/solver-protocol';
+import type { Card } from './core/cards';
 
 /** A solved problem plus the worker handle used to measure later positions. */
 export interface SolvedProblem {
@@ -46,8 +47,8 @@ export class SolverCancelledError extends Error {
 }
 
 interface Pending {
-  kind: 'manual' | 'random' | 'measure';
-  resolve: (value: SolvedProblem | ProblemPayload | null | number) => void;
+  kind: 'manual' | 'random' | 'measure' | 'classes';
+  resolve: (value: SolvedProblem | ProblemPayload | null | number | [Card, Card[]][]) => void;
   reject: (error: Error) => void;
   timer: unknown;
   seed?: number;
@@ -131,6 +132,23 @@ export class SolverClient {
     });
   }
 
+  /**
+   * Ask for the deal's defender equivalence classes. Computed lazily in the
+   * worker (seconds), so the deal itself never waits for them.
+   */
+  defenderClasses(solverId: number): Promise<[Card, Card[]][]> {
+    return new Promise<[Card, Card[]][]>((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      this.pending.set(requestId, {
+        kind: 'classes',
+        resolve: (value) => resolve(value as [Card, Card[]][]),
+        reject,
+        timer: null,
+      });
+      this.ensureWorker().postMessage({ type: 'defender-classes', requestId, solverId });
+    });
+  }
+
   /** Terminate the in-flight solve; the next request gets a fresh worker. */
   cancel(): void {
     const cancelled: Pending[] = [];
@@ -182,6 +200,9 @@ export class SolverClient {
         return;
       case 'line-rate':
         entry.resolve(response.rate);
+        return;
+      case 'defender-classes':
+        entry.resolve(response.classes);
         return;
       case 'timed-out':
         if (entry.kind === 'random') {

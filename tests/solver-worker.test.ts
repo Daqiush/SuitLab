@@ -96,7 +96,7 @@ describe('solver worker endpoint', () => {
   });
 
   it('routes a measure request to the solver registry', () => {
-    const registry = { store: vi.fn(() => 1), measure: vi.fn(() => 0.5) };
+    const registry = { store: vi.fn(() => 1), measure: vi.fn(() => 0.5), classes: vi.fn(() => []) };
     const input = { solverId: 3, steps: [], consistent: [0, 1] };
     const response = handleSolverRequest(
       { type: 'measure-line', requestId: 12, input },
