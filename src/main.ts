@@ -2,7 +2,10 @@ import './style.css';
 import { Card, cardsOf, countOf, hand, handText, labelOf } from './core/cards';
 import { Game, MoveOption } from './core/game';
 import { EAST, NORTH, SEAT_LABELS, SOUTH, WEST } from './core/dd';
-import { Problem, formatEntries, generateProblem, parseEntries, problemFromHands } from './core/problem';
+import { Problem, formatEntries, parseEntries } from './core/problem';
+import type { ManualSolveInput, SolverRequest, SolverResponse } from './core/solver-protocol';
+import { ProblemSession } from './problem-session';
+import { SolverClient } from './solver-client';
 
 const SUIT = '♠';
 
@@ -32,6 +35,7 @@ const inputNorthEl = $<HTMLInputElement>('input-north');
 const inputSouthEl = $<HTMLInputElement>('input-south');
 const inputEntriesEl = $<HTMLInputElement>('input-entries');
 const inputTargetEl = $<HTMLInputElement>('input-target');
+const cancelEl = $<HTMLButtonElement>('cancel-solve');
 
 let problem: Problem | null = null;
 let game: Game | null = null;
@@ -43,6 +47,51 @@ let dealIndex = 0;
 let dealAnimating = false;
 /** Cards already in the trick at the previous render, so only new ones animate. */
 let prevTrickSlots = new Map<number, Card | null>();
+
+/** Exact solving happens in a worker; these two own its lifetime. */
+class BrowserSolverWorker {
+  private handler: ((event: { data: SolverResponse }) => void) | null = null;
+
+  constructor(private readonly worker: Worker) {
+    worker.onmessage = (event) => this.handler?.({ data: event.data as SolverResponse });
+  }
+
+  get onmessage(): ((event: { data: SolverResponse }) => void) | null {
+    return this.handler;
+  }
+
+  set onmessage(handler: ((event: { data: SolverResponse }) => void) | null) {
+    this.handler = handler;
+  }
+
+  postMessage(message: SolverRequest): void {
+    this.worker.postMessage(message);
+  }
+
+  terminate(): void {
+    this.worker.terminate();
+  }
+}
+
+const solverClient = new SolverClient({
+  createWorker: () =>
+    new BrowserSolverWorker(new Worker(new URL('./solver.worker.ts', import.meta.url), { type: 'module' })),
+});
+
+/** True while the deal being solved came from the URL or the setup row. */
+let pendingUrlFix = false;
+
+function setBusy(value: boolean): void {
+  busy = value;
+  busyEl.classList.toggle('hidden', !value);
+}
+
+const session = new ProblemSession(solverClient, {
+  onProblem: (built) => installProblem(built, pendingUrlFix),
+  onBusy: setBusy,
+  onManual: (solving) => cancelEl.classList.toggle('hidden', !solving),
+  onError: (error) => fileReport('后台求解失败', error),
+});
 
 /** Which of the two spoiler statistics the player wants to see. */
 interface StatVisibility {
@@ -407,35 +456,50 @@ function setStatVisibility(next: StatVisibility): void {
 /**
  * Optional deep link for reproducing a specific combination, e.g.
  * `/?n=AKJT7&s=9632&entries=1`. Useful to compare against SuitPlay.
+ * Parsing stays synchronous; the solve itself goes to the worker.
  */
-function problemFromQuery(): { problem: Problem | null; requested: boolean } {
+function dealFromQuery(): { input: ManualSolveInput | null; requested: boolean } {
   const query = new URLSearchParams(window.location.search);
   const n = query.get('n');
   const s = query.get('s');
-  if (!n || !s) return { problem: null, requested: false };
+  if (!n || !s) return { input: null, requested: false };
   try {
-    const query = new URLSearchParams(window.location.search);
     const entries = parseEntries(query.get('entries') ?? '1', 1);
     const leaderParam = query.get('leader');
     const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
     const targetParam = query.get('target');
     const wanted = targetParam === null ? undefined : Number(targetParam);
-    const problem = problemFromHands(
-      hand(n),
-      hand(s),
-      entries,
-      leader,
-      wanted !== undefined && Number.isFinite(wanted) ? wanted : undefined,
-    );
-    return { problem, requested: true };
+    return {
+      input: {
+        north: hand(n),
+        south: hand(s),
+        northEntries: entries,
+        openingLeader: leader,
+        target: wanted !== undefined && Number.isFinite(wanted) ? wanted : undefined,
+      },
+      requested: true,
+    };
   } catch {
-    return { problem: null, requested: true };
+    return { input: null, requested: true };
   }
 }
 
-const queryDeal = problemFromQuery();
-/** The URL/form deal is used once; "新题" then deals at random. */
-let pendingInitialDeal: Problem | null = queryDeal.problem;
+const queryDeal = dealFromQuery();
+/** The URL deal is used once; "新题" then deals at random. */
+let pendingQueryDeal: ManualSolveInput | null = queryDeal.input;
+
+/** Install a solved problem: the warmed solver rides along inside it. */
+function installProblem(built: Problem, fixedUrl: boolean): void {
+  problem = built;
+  game = new Game(built);
+  dealIndex += 1;
+  setHint(false);
+  dealAnimating = true;
+  resetTrickAnimation();
+  syncDealInputs();
+  syncUrl(fixedUrl);
+  render();
+}
 
 function syncDealInputs(): void {
   if (!problem) return;
@@ -465,13 +529,9 @@ function resetTrickAnimation(): void {
 
 /** Build a problem from the cards typed in the setup row. */
 async function applyFixedDeal(): Promise<void> {
-  if (busy) return;
+  if (session.busy) return;
   const northText = inputNorthEl.value.trim();
   const southText = inputSouthEl.value.trim();
-
-  busy = true;
-  busyEl.classList.remove('hidden');
-  await nextFrame();
 
   try {
     if (!northText && !southText) {
@@ -496,80 +556,53 @@ async function applyFixedDeal(): Promise<void> {
       messageEl.textContent = '目标墩数要填数字，留空则自动选择。';
       return;
     }
-    const built = problemFromHands(north, south, entries, leader, wantedTarget);
-    if (!built) {
+    pendingUrlFix = true;
+    const outcome = await session.solveManual({
+      north,
+      south,
+      northEntries: entries,
+      openingLeader: leader,
+      target: wantedTarget,
+    });
+    if (outcome === 'unsolvable') {
       messageEl.textContent = wantedTarget === undefined
         ? '这个牌型太普通（会退化成必然打成或必失），换一组试试。'
         : `这个目标无法达成或牌型无解，试试更低的墩数。`;
-      return;
     }
-    problem = built;
-    game = new Game(built);
-    dealIndex += 1;
-    setHint(false);
-    dealAnimating = true;
-    resetTrickAnimation();
-    syncDealInputs();
-    syncUrl(true);
-    render();
   } catch {
     messageEl.textContent = '牌面格式不对：只用 2-9 / T / J / Q / K / A，例如 AKJT7。';
-  } finally {
-    busy = false;
-    busyEl.classList.add('hidden');
   }
 }
 
 async function newProblem(): Promise<void> {
-  if (busy) return;
-  busy = true;
-  busyEl.classList.remove('hidden');
-  await nextFrame();
-
+  if (session.busy) return;
   const started = performance.now();
-  try {
-    const result = pendingInitialDeal ?? generateProblem();
-    const fromQuery = pendingInitialDeal != null;
-    pendingInitialDeal = null;
-    problem = result;
-    game = new Game(result);
-    dealIndex += 1;
-    setHint(false);
-    dealAnimating = true;
-    resetTrickAnimation();
-    syncDealInputs();
-    syncUrl(fromQuery);
-    if (queryDeal.requested && !queryDeal.problem) {
-      messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
-    }
-  } catch (error) {
-    fileReport('生成题目失败', error);
-    return;
-  } finally {
-    busy = false;
-    busyEl.classList.add('hidden');
-  }
+  const input = pendingQueryDeal;
+  const fromQuery = input !== null;
+  pendingQueryDeal = null;
+  pendingUrlFix = fromQuery;
 
+  if (fromQuery) await session.solveManual(input);
+  else await session.newRandom();
+
+  if (queryDeal.requested && !queryDeal.input) {
+    messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
+  }
   if (performance.now() - started > 8000) {
     fileReport('生成题目耗时过长', undefined, performance.now() - started);
-    return;
   }
-
-  render();
 }
 
 function retryProblem(): void {
-  if (!problem || busy) return;
+  if (!problem || session.busy) return;
   const current = problem;
-  busy = true;
-  busyEl.classList.remove('hidden');
+  setBusy(true);
   requestAnimationFrame(() => {
     game = new Game(current);
     setHint(false);
     dealAnimating = true;
     resetTrickAnimation();
-    busy = false;
-    busyEl.classList.add('hidden');
+    setBusy(false);
     render();
   });
 }
@@ -655,6 +688,7 @@ $('toggle-best').addEventListener('click', () => {
   setStatVisibility({ ...statVisibility, best: !statVisibility.best });
 });
 $('report-close').addEventListener('click', () => reportEl.classList.add('hidden'));
+cancelEl.addEventListener('click', () => session.cancel());
 
 // A finished trick stays on the table; clicking anywhere collects it.
 document.addEventListener('click', (event) => {

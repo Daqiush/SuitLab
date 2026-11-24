@@ -19,12 +19,15 @@ export type SolveOutcome = 'applied' | 'unsolvable' | 'cancelled' | 'failed';
 export interface ProblemSessionOptions {
   onProblem: (problem: Problem) => void;
   onBusy?: (busy: boolean) => void;
+  /** Fires only for fixed deals, which are the ones the user may cancel. */
+  onManual?: (solving: boolean) => void;
   onError?: (error: unknown) => void;
 }
 
 export class ProblemSession {
   problem: Problem | null = null;
   private pending = 0;
+  private manualPending = 0;
 
   constructor(
     private readonly requester: SolverRequester,
@@ -37,12 +40,12 @@ export class ProblemSession {
 
   /** Apply one fixed deal. The current problem stays until the solve lands. */
   async solveManual(input: ManualSolveInput): Promise<SolveOutcome> {
-    return this.run(() => this.requester.solveManual(input));
+    return this.run(() => this.requester.solveManual(input), 'manual');
   }
 
   /** Deal a fresh random problem, retrying internally on the wall clock. */
   async newRandom(): Promise<SolveOutcome> {
-    return this.run(() => this.requester.generateRandom());
+    return this.run(() => this.requester.generateRandom(), 'random');
   }
 
   /** Abort the in-flight solve; the current problem is left untouched. */
@@ -50,9 +53,16 @@ export class ProblemSession {
     this.requester.cancel();
   }
 
-  private async run(solve: () => Promise<ProblemPayload | null>): Promise<SolveOutcome> {
+  private async run(
+    solve: () => Promise<ProblemPayload | null>,
+    kind: 'manual' | 'random',
+  ): Promise<SolveOutcome> {
     this.pending += 1;
     if (this.pending === 1) this.options.onBusy?.(true);
+    if (kind === 'manual') {
+      this.manualPending += 1;
+      if (this.manualPending === 1) this.options.onManual?.(true);
+    }
     try {
       const payload = await solve();
       if (!payload) return 'unsolvable';
@@ -64,6 +74,10 @@ export class ProblemSession {
       this.options.onError?.(error);
       return 'failed';
     } finally {
+      if (kind === 'manual') {
+        this.manualPending -= 1;
+        if (this.manualPending === 0) this.options.onManual?.(false);
+      }
       this.pending -= 1;
       if (this.pending === 0) this.options.onBusy?.(false);
     }

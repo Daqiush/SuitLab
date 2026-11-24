@@ -73,11 +73,11 @@
 - Modify: `src/style.css`
 - Create or modify: relevant UI tests if present
 
-- [ ] **Step 1: Add a failing DOM/controller test showing that applying a fixed deal starts a manual worker request and preserves the prior problem until completion.**
-- [ ] **Step 2: Add a failing test that `取消` terminates the request and leaves the prior game intact.**
-- [ ] **Step 3: Add the minimal cancel button, visible only during a manual solve; add no explanatory copy.**
-- [ ] **Step 4: Replace synchronous `problemFromHands` calls in the UI path with `SolverClient.solveManual()`.**
-- [ ] **Step 5: Verify completion restores the solver snapshot before constructing `Game`, then commit.**
+- [x] **Step 1: Add a failing DOM/controller test showing that applying a fixed deal starts a manual worker request and preserves the prior problem until completion.**
+- [x] **Step 2: Add a failing test that `取消` terminates the request and leaves the prior game intact.**
+- [x] **Step 3: Add the minimal cancel button, visible only during a manual solve; add no explanatory copy.**
+- [x] **Step 4: Replace synchronous `problemFromHands` calls in the UI path with `SolverClient.solveManual()`.**
+- [x] **Step 5: Verify completion restores the solver snapshot before constructing `Game`, then commit.**
 
 ### Task 6: Connect 10-second random retries
 
@@ -85,11 +85,11 @@
 - Modify: `src/main.ts`
 - Modify: `tests/solver-client.test.ts`
 
-- [ ] **Step 1: Write a failing integration test showing that a random timeout leaves the current problem unchanged and starts a new random request.**
-- [ ] **Step 2: Replace synchronous `generateProblem()` in `newProblem()` with the random worker request.**
-- [ ] **Step 3: Keep timeout/retry silent and keep the busy indicator active across retries.**
-- [ ] **Step 4: Verify a result before 10 seconds clears the timer and becomes the new problem.**
-- [ ] **Step 5: Run focused tests and commit.**
+- [x] **Step 1: Write a failing integration test showing that a random timeout leaves the current problem unchanged and starts a new random request.**
+- [x] **Step 2: Replace synchronous `generateProblem()` in `newProblem()` with the random worker request.**
+- [x] **Step 3: Keep timeout/retry silent and keep the busy indicator active across retries.**
+- [x] **Step 4: Verify a result before 10 seconds clears the timer and becomes the new problem.**
+- [x] **Step 5: Run focused tests and commit.**
 
 ## Chunk 4: Verification
 

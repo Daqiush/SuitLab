@@ -153,6 +153,26 @@ describe('ProblemSession', () => {
     expect(session.problem?.line).toBeInstanceOf(LineSolver);
   });
 
+  it('flags only fixed deals as cancellable work', async () => {
+    const requester = new DeferredRequester();
+    const manual: boolean[] = [];
+    const session = new ProblemSession(requester, {
+      onProblem: () => {},
+      onManual: (solving) => manual.push(solving),
+    });
+
+    const random = session.newRandom();
+    requester.pendingRandom[0].resolve(fakePayload());
+    await random;
+    expect(manual).toEqual([]);
+
+    const solving = session.solveManual(manualInput);
+    await flush();
+    requester.pendingManual[0].resolve(fakePayload());
+    await solving;
+    expect(manual).toEqual([true, false]);
+  });
+
   it('surfaces unexpected failures through onError', async () => {
     const onError = vi.fn();
     const requester = new DeferredRequester();

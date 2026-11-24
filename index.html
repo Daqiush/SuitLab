@@ -69,11 +69,12 @@
       </footer>
     </main>
 
-    <div id="busy" class="busy hidden" role="status" aria-live="polite">
-      <div class="busy-card">
+    <div id="busy" class="busy hidden">
+      <div class="busy-card" role="status" aria-live="polite">
         <span class="busy-rule" aria-hidden="true"></span>
         <p>正在排版本期牌局…</p>
       </div>
+      <button id="cancel-solve" class="hidden" type="button">取消</button>
     </div>
 
     <div id="report" class="modal hidden" role="dialog" aria-modal="true">
