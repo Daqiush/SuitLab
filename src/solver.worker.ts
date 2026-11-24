@@ -13,7 +13,7 @@
  */
 
 import { generateProblem, problemFromHands, problemToPayload, type Problem } from './core/problem';
-import { layoutWeights, type LineSolver, type LineState } from './core/line';
+import type { LineSolver } from './core/line';
 import { mulberry32 } from './core/rng';
 import type {
   ManualSolveInput,
@@ -62,55 +62,21 @@ export interface SolverRegistry {
 }
 
 export function createSolverRegistry(): SolverRegistry {
-  const solvers = new Map<
-    number,
-    { solver: LineSolver; payload: ProblemPayload; prior: Set<number> | null }
-  >();
+  const solvers = new Map<number, { solver: LineSolver; payload: ProblemPayload }>();
   let nextId = 1;
 
   return {
     store(solver, payload) {
       const id = nextId++;
-      solvers.set(id, { solver, payload, prior: null });
+      solvers.set(id, { solver, payload });
       return id;
     },
     measure(input) {
       const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
-      const { solver, payload } = entry;
-      const all = payload.layouts.map((_, index) => index);
-
-      if (entry.prior === null) {
-        const state: LineState = {
-          south: payload.south,
-          north: payload.north,
-          westPlayed: 0,
-          eastPlayed: 0,
-          leader: payload.openingLeader,
-          trick: [],
-          entries: payload.northEntries,
-          tricksNS: 0,
-          tricksPlayed: 0,
-        };
-        entry.prior = new Set(solver.successSet(all, state));
-      }
-
-      const outcomes = solver.outcomesAlongPath(input.steps, all);
-      const consistent = new Set(input.consistent);
-      const weights = layoutWeights(payload.north, payload.south, payload.layouts);
-
-      let mass = 0;
-      let total = 0;
-      for (const index of all) {
-        total += weights[index];
-        if (!consistent.has(index)) {
-          // Ruled-out layouts stay in the denominator, scored as ideal play.
-          if (entry.prior.has(index)) mass += weights[index];
-          continue;
-        }
-        if (outcomes[index] >= 1) mass += weights[index];
-      }
-      return total === 0 ? 0 : mass / total;
+      // Denominator is every layout; ruled-out branches just keep playing
+      // optimally because the forced cards do not match there.
+      return entry.solver.rateAlongPath(input.steps);
     },
   };
 }

@@ -13,7 +13,8 @@
 
 import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
 import { DoubleDummySolver, Hands, NORTH, SOUTH, Seat, solveTricks } from './dd';
-import { LineSolver, layoutWeights } from './line';
+import { LineSolver, layoutWeights, type LineState } from './line';
+import { defenderEquivalenceClasses } from './equivalence';
 import type { ProblemPayload } from './solver-protocol';
 
 /** Honest probability that the best line takes `target` tricks. */
@@ -310,6 +311,33 @@ function toProblem(
   const moves = line.openingMoves();
   const successRate = moves.length > 0 ? Math.max(...moves.map((move) => move.probability)) : 0;
   if (target <= 0 || successRate <= 0) return null;
+
+  // Defender cards that never distinguish a line (SuitPlay renders them as x);
+  // 下一分支 and the exposed-line metric both need them.
+  const targets = [target - 1, target, target + 1].filter(
+    (value) => value >= 1 && value <= analysis.roundLimit,
+  );
+  const weights = layoutWeights(north, south, analysis.layouts);
+  const state: LineState = {
+    south,
+    north,
+    westPlayed: 0,
+    eastPlayed: 0,
+    leader: openingLeader,
+    trick: [],
+    entries: northEntries,
+    tricksNS: 0,
+    tricksPlayed: 0,
+  };
+  const classIds = defenderEquivalenceClasses(analysis.layouts, weights, state, { targets });
+  const defenderClasses = new Map<Card, number[]>();
+  for (const [card, id] of classIds) {
+    defenderClasses.set(
+      card,
+      id.split(',').map((value) => Number(value)),
+    );
+  }
+
   return {
     north,
     south,
@@ -322,6 +350,7 @@ function toProblem(
     layoutCount: analysis.layouts.length,
     layouts: analysis.layouts,
     ddValues: analysis.dd,
+    defenderClasses,
     line,
   };
 }
@@ -447,6 +476,9 @@ export function problemToPayload(problem: Problem): ProblemPayload {
     layoutCount: problem.layoutCount,
     layouts: problem.layouts.map((hands) => [...hands] as Hands),
     ddValues: [...problem.ddValues],
+    defenderClasses: problem.defenderClasses
+      ? [...problem.defenderClasses.entries()].map(([card, members]) => [card, [...members]])
+      : undefined,
     lineSnapshot: line.snapshot(),
   };
 }
@@ -465,6 +497,9 @@ export function problemFromPayload(payload: ProblemPayload): Problem {
     layoutCount: payload.layoutCount,
     layouts: payload.layouts,
     ddValues: payload.ddValues,
+    defenderClasses: payload.defenderClasses
+      ? new Map(payload.defenderClasses.map(([card, members]) => [card, [...members]]))
+      : undefined,
     line: LineSolver.fromSnapshot(payload.lineSnapshot),
   };
 }

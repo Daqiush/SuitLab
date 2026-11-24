@@ -60,9 +60,9 @@ describe('当前最优 as the exposed line’s global rate', () => {
 
       const rate = game.measureRate();
       expect(rate).toBeLessThan(problem.successRate - 1e-9);
-      // The ruled-out layouts are scored as ideal, so the metric stays above
-      // the raw rate of the bad card played (0.423913).
-      expect(rate).toBeGreaterThan(0.423913);
+      // The metric is the exposed line's own rate over every layout, so after
+      // the bad seven it is exactly that card's rate (0.423913).
+      expect(rate).toBeCloseTo(0.423913, 5);
       expect(rate).toBeLessThanOrEqual(1);
 
       // Applying it records the slip for the red mid-deal line.
@@ -73,5 +73,28 @@ describe('当前最优 as the exposed line’s global rate', () => {
       expect(game.view().bestWinRate).toBeCloseTo(rate, 12);
     },
     120_000,
+  );
+
+  it(
+    'never rises as more cards are committed',
+    () => {
+      const problem = sampleProblem();
+      const game = new Game(problem);
+      game.applyMeasuredRate(problem.successRate);
+
+      let previous = problem.successRate;
+      for (let step = 0; step < 6 && game.status === 'playing'; step++) {
+        const options = game.options();
+        if (options.length === 0) break;
+        game.play(options[0].fromNorth, options[0].card);
+        if (game.awaitingClear) game.clearTrick();
+
+        const rate = game.measureRate();
+        expect(rate).toBeLessThanOrEqual(previous + 1e-9);
+        expect(rate).toBeLessThanOrEqual(problem.successRate + 1e-9);
+        previous = rate;
+      }
+    },
+    240_000,
   );
 });

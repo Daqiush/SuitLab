@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Card, hand, handText } from '../src/core/cards';
-import { SOUTH } from '../src/core/dd';
+import { NORTH, SOUTH } from '../src/core/dd';
 import { classOf, defenderEquivalenceClasses } from '../src/core/equivalence';
 import { layoutWeights, type LineState } from '../src/core/line';
-import { opponentLayouts } from '../src/core/problem';
+import { opponentLayouts, problemFromHands } from '../src/core/problem';
 
 /**
  * The grouping is taken from SuitPlay's West-East table:
@@ -58,6 +58,22 @@ describe('defender equivalence (SuitPlay grouping)', () => {
       for (const card of [4, 3, 0] as Card[]) {
         expect(text(classOf(classes, card))).toBe('9652');
       }
+    },
+    300_000,
+  );
+
+  it(
+    'ships the classes with the problem so 下一分支 can skip equivalent cards',
+    () => {
+      const problem = problemFromHands(hand('AKT83'), hand('52'), Infinity, NORTH, 4);
+      expect(problem).not.toBeNull();
+      const classes = problem!.defenderClasses;
+      expect(classes).toBeDefined();
+
+      expect(text(classes!.get(5 as Card) ?? [])).toBe('764'); // the seven's class
+      expect(text(classes!.get(4 as Card) ?? [])).toBe('764'); // the six
+      expect(text(classes!.get(2 as Card) ?? [])).toBe('764'); // the four
+      expect(text(classes!.get(7 as Card) ?? [])).toBe('9'); // the nine stands alone
     },
     300_000,
   );

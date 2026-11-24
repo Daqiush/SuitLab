@@ -573,22 +573,6 @@ export class Game {
     };
   }
 
-  /** Layouts the optimal line wins from the very start ("ideal play"). */
-  private priorWinningSet(): Set<number> {
-    if (this.priorWins === null) {
-      const all = this.problem.layouts.map((_, index) => index);
-      this.priorWins = new Set(this.line.successSet(all, this.initialStateForLine()));
-    }
-    return this.priorWins;
-  }
-
-  private layoutWeights(): number[] {
-    if (this.layoutWeightsCache === null) {
-      this.layoutWeightsCache = layoutWeights(this.problem.north, this.problem.south, this.problem.layouts);
-    }
-    return this.layoutWeightsCache;
-  }
-
   /** How defensive cards fold into equivalence classes for step matching. */
   private defenderClassOf(): (card: Card) => string {
     const classes = this.problem.defenderClasses;
@@ -607,36 +591,20 @@ export class Game {
   }
 
   /**
-   * Global rate of the exposed line over every layout: ruled-out layouts count
-   * as if played ideally, so the number starts at the problem rate and only
-   * drops when the line actually played is worse than optimal.
+   * Global rate of the exposed line over *every* layout, so the denominator
+   * never shrinks: on branches the observations ruled out, the exposed cards
+   * simply do not apply and play continues optimally. Because forcing a card
+   * only ever removes options, this value can only fall as more cards are
+   * committed — it starts at the problem rate and never rises above it.
    *
    * The UI runs this in the solver worker; `measuredRate` caches the answer.
    */
   measureRate(): number {
-    const key = `${this.tricksPlayed}|${this.trick.length}|${this.leader}|${this.exposedPath.length}|${this.consistent.length}`;
-    if (this.bestRateCache !== null && this.bestRateCache.key === key) return this.bestRateCache.value;
-
-    const all = this.problem.layouts.map((_, index) => index);
-    const outcomes = this.line.outcomesAlongPath(this.exposedPath, all, this.initialStateForLine());
-    const consistent = new Set(this.consistent);
-    const prior = this.priorWinningSet();
-    const weights = this.layoutWeights();
-
-    let mass = 0;
-    let total = 0;
-    for (const index of all) {
-      const weight = weights[index];
-      total += weight;
-      if (!consistent.has(index)) {
-        if (prior.has(index)) mass += weight;
-        continue;
-      }
-      if (outcomes[index] >= 1) mass += weight;
-    }
-    const value = total === 0 ? 0 : mass / total;
-    this.bestRateCache = { key, value };
-    return value;
+    return this.line.rateAlongPath(
+      this.exposedPath,
+      this.initialStateForLine(),
+      this.defenderClassOf(),
+    );
   }
 
   view(): GameView {
@@ -817,7 +785,27 @@ export class Game {
       .filter((candidate) => candidate.rate === bestRate)
       .sort((a, b) => (a.card ?? -1) - (b.card ?? -1));
 
-    return { seat, card: this.pickTie(tied).card };
+    return { seat, card: this.pickTie(this.dedupeByClass(tied)).card };
+  }
+
+  /**
+   * Collapse equally good defensive cards into one entry per equivalence class:
+   * 7, 6 and 4 are the same card as far as the deal is concerned, so 下一分支
+   * must not walk them as three separate branches.
+   */
+  private dedupeByClass<T extends { card: Card | null }>(tied: T[]): T[] {
+    const classes = this.problem.defenderClasses;
+    if (!classes) return tied;
+    const seen = new Set<string>();
+    const unique: T[] = [];
+    for (const candidate of tied) {
+      const members = candidate.card === null ? undefined : classes.get(candidate.card);
+      const key = members && members.length > 0 ? [...members].sort((a, b) => a - b).join(',') : String(candidate.card);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(candidate);
+    }
+    return unique;
   }
 
   private defenderRemaining(layoutIndex: number, seat: Seat): number {
