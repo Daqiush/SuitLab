@@ -26,7 +26,7 @@ import {
   isNorthSouthSeat,
 } from './dd';
 import { Problem } from './problem';
-import { LineSolver, LineState, layoutWeights } from './line';
+import { LineSolver, LineState, layoutWeights, type ForcedStep } from './line';
 import { mulberry32 } from './rng';
 
 export type GameStatus = 'playing' | 'success' | 'failed';
@@ -147,6 +147,17 @@ export class Game {
   tricks: { leader: Seat; cards: (Card | null)[] }[] = [];
 
   /**
+   * Cards North/South have already committed to, in order. The 当前最优 metric
+   * is the global rate of "this exposed line, then optimal play": layouts the
+   * observations have ruled out are scored as if we had played them ideally,
+   * and they stay in the denominator.
+   */
+  private readonly exposedPath: ForcedStep[] = [];
+  private priorWins: Set<number> | null = null;
+  private layoutWeightsCache: number[] | null = null;
+  private bestRateCache: { key: string; value: number } | null = null;
+
+  /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
    * distribution) has several equally good choices, one is picked at random
    * and remembered here, so the player can walk the other branches later.
@@ -189,6 +200,9 @@ export class Game {
     this.awaitingClear = false;
     this.trickLeader = this.problem.openingLeader;
     this.tricks = [];
+    this.exposedPath.length = 0;
+    this.priorWins = null;
+    this.bestRateCache = null;
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -390,6 +404,14 @@ export class Game {
     const option = options.find((o) => o.fromNorth === fromNorth && o.card === card);
     if (!option) throw new Error(`illegal North/South card: ${card}`);
     this.history.push(this.capture());
+    this.exposedPath.push({
+      trick: this.tricksPlayed,
+      length: this.trick.length,
+      fromNorth,
+      card,
+      classMembers:
+        this.observedDefenderCardInTrick() === null ? [] : [this.observedDefenderCardInTrick() as Card],
+    });
 
     const bestWins = Math.max(...options.map((o) => o.wins), 0);
     // Even when no layout can still reach the target the deal is played out:
@@ -490,13 +512,80 @@ export class Game {
     }
   }
 
-  view(): GameView {
-    let bestWinRate = 0;
-    if (this.northSouthToPlay) {
-      const opts = this.options();
-      const wins = Math.max(...opts.map((o) => o.wins), 0);
-      bestWinRate = this.consistent.length === 0 ? 0 : wins / this.consistent.length;
+  /** The defensive card already in this trick, if any. */
+  private observedDefenderCardInTrick(): Card | null {
+    for (let index = 0; index < this.trick.length; index++) {
+      const card = this.trick[index];
+      if (card === null) continue;
+      const seat = ((this.leader + index) % 4) as Seat;
+      if (!isNorthSouthSeat(seat)) return card;
     }
+    return null;
+  }
+
+  private initialStateForLine(): LineState {
+    return {
+      south: this.problem.south,
+      north: this.problem.north,
+      westPlayed: 0,
+      eastPlayed: 0,
+      leader: this.problem.openingLeader,
+      trick: [],
+      entries: this.problem.northEntries,
+      tricksNS: 0,
+      tricksPlayed: 0,
+    };
+  }
+
+  /** Layouts the optimal line wins from the very start ("ideal play"). */
+  private priorWinningSet(): Set<number> {
+    if (this.priorWins === null) {
+      const all = this.problem.layouts.map((_, index) => index);
+      this.priorWins = new Set(this.line.successSet(all, this.initialStateForLine()));
+    }
+    return this.priorWins;
+  }
+
+  private layoutWeights(): number[] {
+    if (this.layoutWeightsCache === null) {
+      this.layoutWeightsCache = layoutWeights(this.problem.north, this.problem.south, this.problem.layouts);
+    }
+    return this.layoutWeightsCache;
+  }
+
+  /**
+   * Global rate of the exposed line over every layout: ruled-out layouts count
+   * as if played ideally, so the number starts at the problem rate and only
+   * drops when the line actually played is worse than optimal.
+   */
+  private currentBestRate(): number {
+    const key = `${this.tricksPlayed}|${this.trick.length}|${this.leader}|${this.exposedPath.length}|${this.consistent.length}`;
+    if (this.bestRateCache !== null && this.bestRateCache.key === key) return this.bestRateCache.value;
+
+    const all = this.problem.layouts.map((_, index) => index);
+    const outcomes = this.line.outcomesAlongPath(this.exposedPath, all, this.initialStateForLine());
+    const consistent = new Set(this.consistent);
+    const prior = this.priorWinningSet();
+    const weights = this.layoutWeights();
+
+    let mass = 0;
+    let total = 0;
+    for (const index of all) {
+      const weight = weights[index];
+      total += weight;
+      if (!consistent.has(index)) {
+        if (prior.has(index)) mass += weight;
+        continue;
+      }
+      if (outcomes[index] >= 1) mass += weight;
+    }
+    const value = total === 0 ? 0 : mass / total;
+    this.bestRateCache = { key, value };
+    return value;
+  }
+
+  view(): GameView {
+    const bestWinRate = this.northSouthToPlay ? this.currentBestRate() : 0;
     return {
       north: this.north,
       south: this.south,

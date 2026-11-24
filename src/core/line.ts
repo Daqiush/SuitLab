@@ -190,6 +190,43 @@ export class LineSolver {
     }
   }
 
+  /**
+   * Per-layout outcome (1 = target reached) of the exposed line, evaluated from
+   * `state` with optimal play everywhere the line is silent. Layouts outside
+   * `belief` are inactive (-1); see `rateAlongPath` for the scalar form.
+   */
+  outcomesAlongPath(
+    path: readonly ForcedStep[],
+    belief: readonly number[],
+    state?: LineState,
+  ): Int8Array {
+    const list = belief.slice();
+    if (list.length === 0) {
+      const empty = new Int8Array(this.layouts.length);
+      empty.fill(INACTIVE_OUTCOME);
+      return empty;
+    }
+    this.forcedPath = path;
+    try {
+      const frontier = this.frontierSearch(list, state ?? this.initialState());
+      let best: StrategyEval | null = null;
+      let bestScore = -1;
+      for (const evaluation of frontier) {
+        const score = scoreTarget(evaluation, this.weights, 1);
+        if (score > bestScore) {
+          bestScore = score;
+          best = evaluation;
+        }
+      }
+      if (best) return best.outcomes;
+      const empty = new Int8Array(this.layouts.length);
+      empty.fill(INACTIVE_OUTCOME);
+      return empty;
+    } finally {
+      this.forcedPath = [];
+    }
+  }
+
   /** The card this node must play, when the exposed path pins it. */
   private forcedCard(state: LineState, seat: Seat): Card | null {
     if (this.forcedPath.length === 0) return null;

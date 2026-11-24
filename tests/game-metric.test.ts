@@ -1,0 +1,68 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { hand } from '../src/core/cards';
+import { SOUTH } from '../src/core/dd';
+import { Game } from '../src/core/game';
+import { problemFromHands, type Problem } from '../src/core/problem';
+
+function sampleProblem(): Problem {
+  const problem = problemFromHands(hand('KT83'), hand('AJ74'), Infinity, SOUTH, 4);
+  if (!problem) throw new Error('sample problem missing');
+  return problem;
+}
+
+/**
+ * The metric is the global rate of the exposed line: layouts the observations
+ * have ruled out still count (as ideal play), so it starts at the problem rate
+ * and only falls when the line played is worse than optimal.
+ */
+describe('当前最优 as the exposed line’s global rate', () => {
+  beforeAll(() => {
+    Game.randomiseTiesByDefault = false;
+  });
+
+  it(
+    'starts at the problem rate',
+    () => {
+      const problem = sampleProblem();
+      const game = new Game(problem);
+      expect(game.view().bestWinRate).toBeCloseTo(problem.successRate, 10);
+      expect(problem.successRate).toBeCloseTo(0.528261, 5);
+    },
+    120_000,
+  );
+
+  it(
+    'keeps the problem rate after an optimal lead',
+    () => {
+      const problem = sampleProblem();
+      const game = new Game(problem);
+      const best = game.options().find((option) => option.optimal);
+      if (!best) throw new Error('expected an optimal lead');
+      game.play(best.fromNorth, best.card);
+      if (game.awaitingClear) game.clearTrick();
+
+      expect(game.view().bestWinRate).toBeCloseTo(problem.successRate, 6);
+    },
+    120_000,
+  );
+
+  it(
+    'falls below the problem rate after a suboptimal lead, and keeps the ruled-out layouts counted',
+    () => {
+      const problem = sampleProblem();
+      const game = new Game(problem);
+      const bad = game.options().find((option) => !option.optimal);
+      if (!bad) throw new Error('expected a suboptimal lead');
+      game.play(bad.fromNorth, bad.card);
+      if (game.awaitingClear) game.clearTrick();
+
+      const rate = game.view().bestWinRate;
+      expect(rate).toBeLessThan(problem.successRate - 1e-9);
+      // The ruled-out layouts are scored as ideal, so the metric stays above
+      // the raw rate of the bad card played (0.423913).
+      expect(rate).toBeGreaterThan(0.423913);
+      expect(rate).toBeLessThanOrEqual(1);
+    },
+    120_000,
+  );
+});
