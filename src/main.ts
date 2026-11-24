@@ -273,12 +273,21 @@ function renderTrick(): void {
   prevTrickSlots = nextSlots;
 }
 
-function renderStats(): void {
-  if (!problem || !game) return;
+/** The exposed-line metric is only final once the worker sent the classes. */
+function classesReady(): boolean {
+  return problem?.defenderClasses !== undefined;
+}
+
+function renderStats(): void {  if (!problem || !game) return;
   const view = game.view();
   // The metric is a property of the exposed line, so it stays meaningful while
   // a finished trick waits to be collected and after the last card is played.
-  const currentBest = game.measuredRate === null ? '—' : formatRate(view.bestWinRate);
+  // Until the worker delivers the defender equivalence classes the number is
+  // not the final one, so it stays hidden rather than showing a value that
+  // changes under the player's feet.
+  const currentBest = !classesReady() || game.measuredRate === null
+    ? '—'
+    : formatRate(view.bestWinRate);
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
@@ -347,7 +356,7 @@ function renderMessage(): void {
   }
   // Mid-deal feedback only: the verdict itself waits for the last trick, and
   // this line follows the 当前最优 spoiler toggle.
-  if (game.deviation && statVisibility.best) {
+  if (game.deviation && statVisibility.best && classesReady()) {
     messageEl.classList.add('failure');
     messageEl.textContent = deviationText(game.deviation);
     return;
