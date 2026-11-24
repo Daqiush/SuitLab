@@ -92,7 +92,22 @@ export class GameHost {
 
   /** The current position, without changing it. */
   view(): GameViewData {
+    this.prefetch();
     return toViewData(this.game);
+  }
+
+  /**
+   * Warm everything the next `play()` will ask for, while the player is still
+   * thinking: `options()` rates every legal card and `bestRate()` is the node's
+   * best value, which is exactly the pair `play()` needs again. Both land in the
+   * solver's memo, so the clicked card is answered without new search work.
+   */
+  private prefetch(): void {
+    if (this.game.status !== 'playing' || this.game.awaitingClear) return;
+    if (!this.game.northSouthToPlay) return;
+    if (this.game.problem.defenderClasses === undefined) return; // classes change the key
+    this.game.options();
+    this.game.bestRate();
   }
 
   command(command: GameCommand): GameViewData {
@@ -115,6 +130,7 @@ export class GameHost {
     }
     const measured = this.onRate(this, this.game);
     if (measured !== null) this.game.applyMeasuredRate(measured);
+    this.prefetch();
     return toViewData(this.game);
   }
 }

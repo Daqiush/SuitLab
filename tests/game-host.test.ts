@@ -65,6 +65,17 @@ describe('game host', () => {
     expect(view.status).toBe('playing'); // the target is in, the deal goes on
   });
 
+  it('prefetches the next decision without changing what it reports', () => {
+    const host = new GameHost(certainDeal(1));
+    const first = host.view();
+    const again = host.view();
+
+    expect(again).toEqual(first);
+    // Prefetching fills the option cache, so a repeated query is the same list.
+    expect(host.engine.options()).toBe(host.engine.options());
+    expect(host.engine.bestRate()).toBeGreaterThanOrEqual(0);
+  });
+
   it('answers the worker protocol with the same view as the local host', () => {
     const problem = certainDeal(1);
     const registry = createSolverRegistry();
