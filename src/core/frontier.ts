@@ -18,7 +18,6 @@ function hasSameDomain(left: Int8Array, right: Int8Array): boolean {
 }
 
 export function dominates(left: StrategyEval, right: StrategyEval): boolean {
-  if (left.constraint !== right.constraint) return false;
   if (!hasSameDomain(left.outcomes, right.outcomes)) return false;
 
   let strictlyBetter = false;
@@ -30,6 +29,46 @@ export function dominates(left: StrategyEval, right: StrategyEval): boolean {
     if (leftOutcome > rightOutcome) strictlyBetter = true;
   }
   return strictlyBetter;
+}
+
+export function unionFrontiers(...frontiers: readonly StrategyEval[][]): StrategyEval[] {
+  return pruneFrontier(frontiers.flat());
+}
+
+export function adversarialMerge(
+  left: StrategyEval,
+  right: StrategyEval,
+  constraint: string,
+): StrategyEval {
+  if (left.outcomes.length !== right.outcomes.length) {
+    throw new Error('Cannot merge outcome vectors with different lengths.');
+  }
+
+  const outcomes = new Int8Array(left.outcomes.length);
+  for (let index = 0; index < outcomes.length; index++) {
+    const leftOutcome = left.outcomes[index];
+    const rightOutcome = right.outcomes[index];
+    if (leftOutcome === INACTIVE_OUTCOME) outcomes[index] = rightOutcome;
+    else if (rightOutcome === INACTIVE_OUTCOME) outcomes[index] = leftOutcome;
+    else outcomes[index] = Math.min(leftOutcome, rightOutcome);
+  }
+  return { outcomes, constraint };
+}
+
+export function scoreTarget(
+  evaluation: StrategyEval,
+  weights: readonly number[],
+  target: number,
+): number {
+  if (evaluation.outcomes.length !== weights.length) {
+    throw new Error('Outcome and weight vectors must have the same length.');
+  }
+
+  let score = 0;
+  for (let index = 0; index < weights.length; index++) {
+    if (evaluation.outcomes[index] >= target) score += weights[index];
+  }
+  return score;
 }
 
 export function pruneFrontier(evaluations: readonly StrategyEval[]): StrategyEval[] {

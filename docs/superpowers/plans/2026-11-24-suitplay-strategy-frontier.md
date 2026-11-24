@@ -30,11 +30,11 @@
 - Modify: `src/core/frontier.ts`
 - Modify: `tests/frontier.test.ts`
 
-- [ ] Write failing tests showing union retains incomparable declarer alternatives and composition combines disjoint information branches.
-- [ ] Add a failing test where the same QJ layout may choose either Q or J after seeing the declarer's complete conditional strategy.
-- [ ] Run the focused tests and verify the new assertions fail.
-- [ ] Implement `unionFrontiers`, information-branch composition, and pointwise adversarial choice for overlapping defensive alternatives.
-- [ ] Run the focused tests and commit the green algebra.
+- [x] Write failing tests showing union retains incomparable declarer alternatives and composition combines disjoint information branches.
+- [x] Add a failing test where the same QJ layout may choose either Q or J after seeing the declarer's complete conditional strategy.
+- [x] Run the focused tests and verify the new assertions fail.
+- [x] Implement `unionFrontiers`, information-branch composition, and pointwise adversarial choice for overlapping defensive alternatives.
+- [x] Run the focused tests and commit the green algebra.
 
 ## Chunk 2: Exact recursive evaluator
 
