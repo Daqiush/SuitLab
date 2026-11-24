@@ -831,10 +831,11 @@ export class Game {
     const actions: (Card | null)[] = [...cards];
     if (hasVoid) actions.push(null);
 
-    const candidates: { card: Card | null; rate: number }[] = [];
+    const candidates: { card: Card | null; rate: number; held: number }[] = [];
     for (const action of actions) {
       let total = 0;
       let wins = 0;
+      let tricks = 0;
       for (const layoutIndex of this.possible) {
         const remaining = this.defenderRemaining(layoutIndex, seat);
         if (action === null) {
@@ -844,9 +845,12 @@ export class Game {
         }
         total++;
         if (this.defenceKeepsTarget(layoutIndex, seat, action)) wins++;
+        // Secondary measure: how many tricks the declarer still takes. A card
+        // that cannot save the contract must at least not give one away.
+        tricks += this.declarerTricksAfter(layoutIndex, seat, action);
       }
       if (total === 0) continue;
-      candidates.push({ card: action, rate: wins / total });
+      candidates.push({ card: action, rate: wins / total, held: tricks / total });
     }
 
     if (candidates.length === 0) return { seat, card: null };
@@ -855,8 +859,26 @@ export class Game {
     const tied = candidates
       .filter((candidate) => candidate.rate === bestRate)
       .sort((a, b) => (a.card ?? -1) - (b.card ?? -1));
+    // Among cards that are equally useless against the target, keep the ones
+    // that cost the declarer the most tricks (e.g. hold on to a bare queen),
+    // and only then let the shuffled tie-break pick a branch.
+    const fewest = Math.min(...tied.map((candidate) => candidate.held));
+    const strongest = tied.filter((candidate) => candidate.held <= fewest + 1e-9);
 
-    return { seat, card: this.pickTie(this.dedupeByClass(tied)).card };
+    return { seat, card: this.pickTie(this.dedupeByClass(strongest)).card };
+  }
+
+  /** Tricks the declarer ends up with after this defensive card (one layout). */
+  private declarerTricksAfter(layoutIndex: number, seat: Seat, action: Card | null): number {
+    const hands = this.handsFor(layoutIndex);
+    if (action !== null) hands[seat] &= ~(1 << action);
+    const value = this.solver.solve({
+      hands,
+      leader: this.leader,
+      trick: [...this.trick, action],
+      northEntries: this.northEntries,
+    }).tricks;
+    return this.tricksNS + value;
   }
 
   /**
