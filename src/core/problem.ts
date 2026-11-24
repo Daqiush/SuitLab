@@ -65,6 +65,13 @@ export interface Problem {
   ddValues: number[];
   /** Pre-warmed honest line solver, shared with the game (see `line`). */
   line?: LineSolver;
+  /**
+   * Defensive cards that are interchangeable for this deal (the West-East
+   * table's `x` grouping), keyed by card.
+   */
+  defenderClasses?: Map<Card, number[]>;
+  /** Worker handle for measuring the exposed line while the deal is played. */
+  solverId?: number;
 }
 
 export type Rng = () => number;

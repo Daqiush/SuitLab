@@ -10,10 +10,17 @@
 import {
   RANDOM_SOLVE_TIMEOUT_MS,
   type ManualSolveInput,
+  type MeasureLineInput,
   type ProblemPayload,
   type SolverRequest,
   type SolverResponse,
 } from './core/solver-protocol';
+
+/** A solved problem plus the worker handle used to measure later positions. */
+export interface SolvedProblem {
+  problem: ProblemPayload;
+  solverId: number;
+}
 
 export interface SolverWorkerLike {
   postMessage(message: SolverRequest): void;
@@ -39,8 +46,8 @@ export class SolverCancelledError extends Error {
 }
 
 interface Pending {
-  kind: 'manual' | 'random';
-  resolve: (problem: ProblemPayload | null) => void;
+  kind: 'manual' | 'random' | 'measure';
+  resolve: (value: SolvedProblem | ProblemPayload | null | number) => void;
   reject: (error: Error) => void;
   timer: unknown;
   seed?: number;
@@ -63,10 +70,15 @@ export class SolverClient {
   }
 
   /** Solve one fixed deal. No wall-clock timer: the user cancels instead. */
-  solveManual(input: ManualSolveInput): Promise<ProblemPayload | null> {
-    return new Promise<ProblemPayload | null>((resolve, reject) => {
+  solveManual(input: ManualSolveInput): Promise<SolvedProblem | null> {
+    return new Promise<SolvedProblem | null>((resolve, reject) => {
       const requestId = this.nextRequestId++;
-      this.pending.set(requestId, { kind: 'manual', resolve, reject, timer: null });
+      this.pending.set(requestId, {
+        kind: 'manual',
+        resolve: (value) => resolve((value as SolvedProblem | null) ?? null),
+        reject,
+        timer: null,
+      });
       this.ensureWorker().postMessage({ type: 'solve-manual', requestId, input });
     });
   }
@@ -76,8 +88,8 @@ export class SolverClient {
    * is abandoned (worker terminated) and a fresh attempt starts silently, so a
    * pathological deal never blocks the UI.
    */
-  generateRandom(): Promise<ProblemPayload> {
-    return new Promise<ProblemPayload>((resolve, reject) => {
+  generateRandom(): Promise<SolvedProblem> {
+    return new Promise<SolvedProblem>((resolve, reject) => {
       const attempt = (): void => {
         const requestId = this.nextRequestId++;
         const seed = this.randomSeed();
@@ -88,8 +100,8 @@ export class SolverClient {
         }, this.randomTimeoutMs);
         this.pending.set(requestId, {
           kind: 'random',
-          resolve: (problem) => {
-            if (problem) resolve(problem);
+          resolve: (value) => {
+            if (value) resolve(value as SolvedProblem);
             else attempt();
           },
           reject,
@@ -99,6 +111,23 @@ export class SolverClient {
         this.ensureWorker().postMessage({ type: 'generate-random', requestId, seed });
       };
       attempt();
+    });
+  }
+
+  /**
+   * Ask the worker that solved a problem for the exposed line's rate. Runs off
+   * the main thread, so a click never waits for the search.
+   */
+  measureLine(input: MeasureLineInput): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      this.pending.set(requestId, {
+        kind: 'measure',
+        resolve: (value) => resolve(value as number),
+        reject,
+        timer: null,
+      });
+      this.ensureWorker().postMessage({ type: 'measure-line', requestId, input });
     });
   }
 
@@ -146,12 +175,18 @@ export class SolverClient {
 
     switch (response.type) {
       case 'completed':
-        entry.resolve(response.problem);
+        entry.resolve({
+          problem: response.problem,
+          solverId: response.solverId,
+        } as unknown as ProblemPayload);
+        return;
+      case 'line-rate':
+        entry.resolve(response.rate);
         return;
       case 'timed-out':
         if (entry.kind === 'random') {
           this.restartWorker();
-          entry.resolve(null);
+          entry.resolve(null as unknown as ProblemPayload);
         } else {
           entry.reject(new Error('solve timed out'));
         }

@@ -25,7 +25,8 @@ describe('当前最优 as the exposed line’s global rate', () => {
     () => {
       const problem = sampleProblem();
       const game = new Game(problem);
-      expect(game.view().bestWinRate).toBeCloseTo(problem.successRate, 10);
+      // Measured by the worker in the UI; here we call the same routine.
+      expect(game.measureRate()).toBeCloseTo(problem.successRate, 10);
       expect(problem.successRate).toBeCloseTo(0.528261, 5);
     },
     120_000,
@@ -41,7 +42,7 @@ describe('当前最优 as the exposed line’s global rate', () => {
       game.play(best.fromNorth, best.card);
       if (game.awaitingClear) game.clearTrick();
 
-      expect(game.view().bestWinRate).toBeCloseTo(problem.successRate, 6);
+      expect(game.measureRate()).toBeCloseTo(problem.successRate, 6);
     },
     120_000,
   );
@@ -51,17 +52,25 @@ describe('当前最优 as the exposed line’s global rate', () => {
     () => {
       const problem = sampleProblem();
       const game = new Game(problem);
+      game.applyMeasuredRate(problem.successRate);
       const bad = game.options().find((option) => !option.optimal);
       if (!bad) throw new Error('expected a suboptimal lead');
       game.play(bad.fromNorth, bad.card);
       if (game.awaitingClear) game.clearTrick();
 
-      const rate = game.view().bestWinRate;
+      const rate = game.measureRate();
       expect(rate).toBeLessThan(problem.successRate - 1e-9);
       // The ruled-out layouts are scored as ideal, so the metric stays above
       // the raw rate of the bad card played (0.423913).
       expect(rate).toBeGreaterThan(0.423913);
       expect(rate).toBeLessThanOrEqual(1);
+
+      // Applying it records the slip for the red mid-deal line.
+      game.applyMeasuredRate(rate);
+      expect(game.deviation).not.toBeNull();
+      expect(game.deviation!.rate).toBeCloseTo(rate, 12);
+      expect(game.deviation!.bestRate).toBeCloseTo(problem.successRate, 12);
+      expect(game.view().bestWinRate).toBeCloseTo(rate, 12);
     },
     120_000,
   );

@@ -207,17 +207,10 @@ function renderHand(seat: 'north' | 'south', mask: number, container: HTMLElemen
   }
 }
 
-function renderDefender(seat: 'west' | 'east', playedMask: number, container: HTMLElement): void {
+/** Seat label only: the defenders' cards are not shown (see the history panel). */
+function renderDefender(seat: 'west' | 'east', container: HTMLElement): void {
   const title = seat === 'west' ? '西 · West' : '东 · East';
   container.replaceChildren(seatLabel(title));
-
-  const played = cardsOf(playedMask).sort((a, b) => b - a);
-  if (played.length > 0) {
-    const log = document.createElement('div');
-    log.className = 'play-log';
-    for (const card of played) log.append(makeStaticCard(card, 'played mini'));
-    container.append(log);
-  }
 }
 
 function renderTrick(): void {
@@ -283,9 +276,9 @@ function renderTrick(): void {
 function renderStats(): void {
   if (!problem || !game) return;
   const view = game.view();
-  const currentBest = view.status === 'playing' && game.northSouthToPlay
-    ? formatRate(view.bestWinRate)
-    : '—';
+  // The metric is a property of the exposed line, so it stays meaningful while
+  // a finished trick waits to be collected and after the last card is played.
+  const currentBest = game.measuredRate === null ? '—' : formatRate(view.bestWinRate);
 
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
@@ -423,8 +416,8 @@ function render(): void {
   renderMasthead();
   renderHand('north', game.north, northEl);
   renderHand('south', game.south, southEl);
-  renderDefender('west', game.westPlayed, westEl);
-  renderDefender('east', game.eastPlayed, eastEl);
+  renderDefender('west', westEl);
+  renderDefender('east', eastEl);
   renderTrick();
   renderHistory();
   renderMessage();
@@ -440,27 +433,29 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
   const option = currentOptions.find((o) => o.fromNorth === fromNorth && o.card === card);
   if (!option) return;
 
-  const started = performance.now();
-  busy = true;
-  busyEl.classList.remove('hidden');
-  await nextFrame();
-
   try {
     game.play(fromNorth, card);
   } catch (error) {
     fileReport('出牌时发生异常', error);
     return;
-  } finally {
-    busy = false;
-    busyEl.classList.add('hidden');
   }
 
-  const elapsed = performance.now() - started;
-  if (elapsed > 5000) {
-    fileReport(`本步计算耗时 ${Math.round(elapsed)} ms，可能卡死`, undefined, elapsed);
-    return;
-  }
+  render();
+  void refreshRate();
+}
 
+/**
+ * Ask the solver worker for the exposed line's rate. Never blocks the click:
+ * the number appears when the worker answers, and stale answers are dropped.
+ */
+let rateRequest = 0;
+
+async function refreshRate(): Promise<void> {
+  if (!game || !problem || game.status !== 'playing') return;
+  const token = ++rateRequest;
+  const rate = await session.measureLine(game.exposedSteps(), game.consistentLayouts());
+  if (token !== rateRequest || !game || rate === null) return;
+  game.applyMeasuredRate(rate);
   render();
 }
 
@@ -532,6 +527,9 @@ let pendingQueryDeal: ManualSolveInput | null = queryDeal.input;
 function installProblem(built: Problem, fixedUrl: boolean): void {
   problem = built;
   game = new Game(built);
+  // Nothing has been played yet, so the exposed line's rate *is* the problem
+  // rate: the first render needs no worker round trip.
+  game.applyMeasuredRate(built.successRate);
   dealIndex += 1;
   setHint(false);
   dealAnimating = true;
@@ -637,6 +635,7 @@ function retryProblem(): void {
   setBusy(true);
   requestAnimationFrame(() => {
     game = new Game(current);
+    game.applyMeasuredRate(current.successRate);
     setHint(false);
     dealAnimating = true;
     resetTrickAnimation();
@@ -704,6 +703,7 @@ $('retry-branch').addEventListener('click', () => {
   if (!game || session.busy) return;
   // Same defensive branch, first trick again.
   game.restart(game.branchPlan);
+  game.applyMeasuredRate(problem?.successRate ?? 0);
   setHint(false);
   dealAnimating = true;
   resetTrickAnimation();
@@ -716,10 +716,12 @@ $('undo-card').addEventListener('click', () => {
   dealAnimating = false;
   resetTrickAnimation();
   render();
+  void refreshRate();
 });
 $('branch').addEventListener('click', () => {
   if (!game) return;
   if (game.nextBranch()) {
+    game.applyMeasuredRate(problem?.successRate ?? 0);
     setHint(false);
     dealAnimating = true;
     resetTrickAnimation();
@@ -753,7 +755,10 @@ document.addEventListener('click', (event) => {
   if (!game || !game.awaitingClear || busy) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest('button, a, input, form, pre, .modal')) return;
-  if (game.clearTrick()) render();
+  if (game.clearTrick()) {
+    render();
+    void refreshRate();
+  }
 });
 
 window.addEventListener('error', (event) => {

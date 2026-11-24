@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+﻿import { describe, expect, it, vi } from 'vitest';
 import { hand } from '../src/core/cards';
 import { SOUTH } from '../src/core/dd';
 import { LineSolver } from '../src/core/line';
 import type { Problem } from '../src/core/problem';
-import type { ManualSolveInput, ProblemPayload } from '../src/core/solver-protocol';
+import type { ManualSolveInput, MeasureLineInput, ProblemPayload } from '../src/core/solver-protocol';
 import { ProblemSession, type SolverRequester } from '../src/problem-session';
-import { SolverCancelledError } from '../src/solver-client';
+import { SolverCancelledError, type SolvedProblem } from '../src/solver-client';
 
 /**
  * Fixtures stay hand-built: a real solve would run the exact strategy frontier
@@ -41,24 +41,35 @@ function fakePayload(overrides: Partial<ProblemPayload> = {}): ProblemPayload {
 class DeferredRequester implements SolverRequester {
   readonly pendingManual: Array<{
     input: ManualSolveInput;
-    resolve: (payload: ProblemPayload | null) => void;
+    resolve: (solved: SolvedProblem | null) => void;
     reject: (error: Error) => void;
   }> = [];
   readonly pendingRandom: Array<{
-    resolve: (payload: ProblemPayload) => void;
+    resolve: (solved: SolvedProblem) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  readonly pendingMeasure: Array<{
+    input: MeasureLineInput;
+    resolve: (rate: number) => void;
     reject: (error: Error) => void;
   }> = [];
   cancelCount = 0;
 
-  solveManual(input: ManualSolveInput): Promise<ProblemPayload | null> {
+  solveManual(input: ManualSolveInput): Promise<SolvedProblem | null> {
     return new Promise((resolve, reject) => {
       this.pendingManual.push({ input, resolve, reject });
     });
   }
 
-  generateRandom(): Promise<ProblemPayload> {
+  generateRandom(): Promise<SolvedProblem> {
     return new Promise((resolve, reject) => {
       this.pendingRandom.push({ resolve, reject });
+    });
+  }
+
+  measureLine(input: MeasureLineInput): Promise<number> {
+    return new Promise((resolve, reject) => {
+      this.pendingMeasure.push({ input, resolve, reject });
     });
   }
 
@@ -98,7 +109,7 @@ describe('ProblemSession', () => {
   it('keeps the current problem until a manual solve lands', async () => {
     const { session, requester, applied, busy } = setup();
     const random = session.newRandom();
-    requester.pendingRandom[0].resolve(fakePayload({ target: 3 }));
+    requester.pendingRandom[0].resolve({ problem: fakePayload({ target: 3 }), solverId: 1 });
     await random;
     expect(session.problem?.target).toBe(3);
 
@@ -107,7 +118,7 @@ describe('ProblemSession', () => {
     expect(session.busy).toBe(true);
     expect(session.problem?.target).toBe(3); // still the old problem
 
-    requester.pendingManual[0].resolve(fakePayload({ target: 4 }));
+    requester.pendingManual[0].resolve({ problem: fakePayload({ target: 4 }), solverId: 1 });
     await expect(solving).resolves.toBe('applied');
     expect(session.problem?.target).toBe(4);
     expect(applied.map((problem) => problem.target)).toEqual([3, 4]);
@@ -117,7 +128,7 @@ describe('ProblemSession', () => {
   it('leaves the problem untouched when a manual solve is cancelled', async () => {
     const { session, requester } = setup();
     const random = session.newRandom();
-    requester.pendingRandom[0].resolve(fakePayload({ target: 3 }));
+    requester.pendingRandom[0].resolve({ problem: fakePayload({ target: 3 }), solverId: 1 });
     await random;
 
     const solving = session.solveManual(manualInput);
@@ -133,7 +144,7 @@ describe('ProblemSession', () => {
   it('reports an unsolvable fixed deal without clearing the problem', async () => {
     const { session, requester } = setup();
     const random = session.newRandom();
-    requester.pendingRandom[0].resolve(fakePayload({ target: 3 }));
+    requester.pendingRandom[0].resolve({ problem: fakePayload({ target: 3 }), solverId: 1 });
     await random;
 
     const solving = session.solveManual(manualInput);
@@ -147,7 +158,7 @@ describe('ProblemSession', () => {
   it('restores a line solver on the applied problem', async () => {
     const { session, requester } = setup();
     const random = session.newRandom();
-    requester.pendingRandom[0].resolve(fakePayload());
+    requester.pendingRandom[0].resolve({ problem: fakePayload(), solverId: 1 });
     await random;
 
     expect(session.problem?.line).toBeInstanceOf(LineSolver);
@@ -162,13 +173,13 @@ describe('ProblemSession', () => {
     });
 
     const random = session.newRandom();
-    requester.pendingRandom[0].resolve(fakePayload());
+    requester.pendingRandom[0].resolve({ problem: fakePayload(), solverId: 1 });
     await random;
     expect(manual).toEqual([]);
 
     const solving = session.solveManual(manualInput);
     await flush();
-    requester.pendingManual[0].resolve(fakePayload());
+    requester.pendingManual[0].resolve({ problem: fakePayload(), solverId: 1 });
     await solving;
     expect(manual).toEqual([true, false]);
   });

@@ -95,6 +95,7 @@ interface GameSnapshot {
   awaitingClear: boolean;
   trickLeader: Seat;
   tricks: { leader: Seat; cards: (Card | null)[] }[];
+  measuredRate: number | null;
   branchPlan: number[];
   branchChoices: number[];
   tieCursor: number;
@@ -152,10 +153,14 @@ export class Game {
    * observations have ruled out are scored as if we had played them ideally,
    * and they stay in the denominator.
    */
-  private readonly exposedPath: ForcedStep[] = [];
+  private exposedPath: ForcedStep[] = [];
   private priorWins: Set<number> | null = null;
   private layoutWeightsCache: number[] | null = null;
   private bestRateCache: { key: string; value: number } | null = null;
+  /** Last measured exposed-line rate (set by the worker result or locally). */
+  measuredRate: number | null = null;
+  /** Rate the current move started from, for the deviation message. */
+  private pendingRateBase: number | null = null;
 
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
@@ -203,6 +208,7 @@ export class Game {
     this.exposedPath.length = 0;
     this.priorWins = null;
     this.bestRateCache = null;
+    this.measuredRate = null;
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -238,6 +244,7 @@ export class Game {
       awaitingClear: this.awaitingClear,
       trickLeader: this.trickLeader,
       tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
+      measuredRate: this.measuredRate,
       branchPlan: [...this.branchPlan],
       branchChoices: [...this.branchChoices],
       tieCursor: this.tieCursor,
@@ -263,6 +270,8 @@ export class Game {
     this.awaitingClear = snapshot.awaitingClear;
     this.trickLeader = snapshot.trickLeader;
     this.tricks = snapshot.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] }));
+    this.measuredRate = snapshot.measuredRate;
+    this.bestRateCache = null;
     this.branchPlan = [...snapshot.branchPlan];
     this.branchChoices = [...snapshot.branchChoices];
     this.tieCursor = snapshot.tieCursor;
@@ -404,13 +413,24 @@ export class Game {
     const option = options.find((o) => o.fromNorth === fromNorth && o.card === card);
     if (!option) throw new Error(`illegal North/South card: ${card}`);
     this.history.push(this.capture());
+    const rateBefore = this.measuredRate ?? this.measureRate();
+    const decision: LineState = {
+      south: this.south,
+      north: this.north,
+      westPlayed: this.westPlayed,
+      eastPlayed: this.eastPlayed,
+      leader: this.leader,
+      trick: [...this.trick],
+      entries: this.northEntries,
+      tricksNS: this.tricksNS,
+      tricksPlayed: this.tricksPlayed,
+    };
+    const observed = this.observedDefenderCardInTrick();
     this.exposedPath.push({
-      trick: this.tricksPlayed,
-      length: this.trick.length,
+      signature: this.line.visibleSignature(decision, this.defenderClassOf()),
       fromNorth,
       card,
-      classMembers:
-        this.observedDefenderCardInTrick() === null ? [] : [this.observedDefenderCardInTrick() as Card],
+      classMembers: observed === null ? [] : [observed],
     });
 
     const bestWins = Math.max(...options.map((o) => o.wins), 0);
@@ -433,13 +453,8 @@ export class Game {
 
     if (option.wins < bestWins) {
       // Record the slip and play on: the deal is pinned to a layout that this
-      // line cannot win, and the verdict is given after the last trick.
-      if (!this.deviation) {
-        this.deviation = {
-          rate: option.winRate,
-          bestRate: bestWins / Math.max(option.total, 1),
-        };
-      }
+      // line cannot win, and the verdict is given after the last trick. The
+      // rates themselves come from the exposed-line metric after the move.
       const losers = this.possible.filter((index) => !winning.includes(index));
       if (losers.length > 0) {
         this.refutation = losers[Math.floor(Math.random() * losers.length)];
@@ -468,6 +483,27 @@ export class Game {
     this.pushCard(fromNorth ? NORTH : SOUTH, card);
 
     this.advance();
+
+    // The metric is measured asynchronously (worker): keep the last known value
+    // on screen (never flash 0%) and remember the rate this move started from,
+    // so `applyMeasuredRate` can judge the slip.
+    this.pendingRateBase = rateBefore;
+  }
+
+  /**
+   * Take the exposed-line rate computed elsewhere (the solver worker, or a
+   * direct `measureRate()` call) and record a deviation when it dropped.
+   */
+  applyMeasuredRate(rate: number): void {
+    if (
+      this.pendingRateBase !== null &&
+      this.deviation === null &&
+      rate < this.pendingRateBase - 1e-9
+    ) {
+      this.deviation = { rate, bestRate: this.pendingRateBase };
+    }
+    this.measuredRate = rate;
+    this.pendingRateBase = null;
   }
 
   /** Let the engine play out voids and East/West until North/South must act. */
@@ -553,12 +589,31 @@ export class Game {
     return this.layoutWeightsCache;
   }
 
+  /** How defensive cards fold into equivalence classes for step matching. */
+  private defenderClassOf(): (card: Card) => string {
+    const classes = this.problem.defenderClasses;
+    if (!classes) return (card) => String(card);
+    return (card) => String(classes.get(card) ?? card);
+  }
+
+  /** Cards North/South have committed to so far (diagnostics and tests). */
+  exposedSteps(): ForcedStep[] {
+    return this.exposedPath.map((step) => ({ ...step, classMembers: [...step.classMembers] }));
+  }
+
+  /** Layouts still consistent with the cards played so far. */
+  consistentLayouts(): number[] {
+    return [...this.consistent];
+  }
+
   /**
    * Global rate of the exposed line over every layout: ruled-out layouts count
    * as if played ideally, so the number starts at the problem rate and only
    * drops when the line actually played is worse than optimal.
+   *
+   * The UI runs this in the solver worker; `measuredRate` caches the answer.
    */
-  private currentBestRate(): number {
+  measureRate(): number {
     const key = `${this.tricksPlayed}|${this.trick.length}|${this.leader}|${this.exposedPath.length}|${this.consistent.length}`;
     if (this.bestRateCache !== null && this.bestRateCache.key === key) return this.bestRateCache.value;
 
@@ -585,7 +640,9 @@ export class Game {
   }
 
   view(): GameView {
-    const bestWinRate = this.northSouthToPlay ? this.currentBestRate() : 0;
+    // The metric depends only on the exposed path and the surviving layouts, so
+    // it stays valid while a finished trick waits to be collected.
+    const bestWinRate = this.measuredRate ?? 0;
     return {
       north: this.north,
       south: this.south,

@@ -62,7 +62,8 @@ describe('solver worker protocol', () => {
 
   it('recognises every terminal response', () => {
     const responses: SolverResponse[] = [
-      { type: 'completed', requestId: 1, problem: null },
+      { type: 'completed', requestId: 1, solverId: 1, problem: null },
+      { type: 'line-rate', requestId: 5, rate: 0.5 },
       { type: 'timed-out', requestId: 2 },
       { type: 'cancelled', requestId: 3 },
       { type: 'failed', requestId: 4, error: 'boom' },

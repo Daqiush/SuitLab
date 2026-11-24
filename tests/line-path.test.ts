@@ -22,9 +22,12 @@ const root: LineState = {
   tricksPlayed: 0,
 };
 
-/** Every defender card counts as the same observation here. */
-const anyDefender: Card[] = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
-const all = { classMembers: anyDefender };
+const at = (fromNorth: boolean, card: Card): ForcedStep => ({
+  signature: solver.visibleSignature(root),
+  fromNorth,
+  card,
+  classMembers: [],
+});
 
 describe('rateAlongPath', () => {
   it('equals the problem rate when nothing is forced', () => {
@@ -32,41 +35,29 @@ describe('rateAlongPath', () => {
   });
 
   it('keeps the rate after an optimal card', () => {
-    const ace = 12;
-    const path: ForcedStep[] = [
-      { trick: 0, length: 0, fromNorth: false, card: ace, ...all },
-    ];
-    expect(solver.rateAlongPath(path)).toBeCloseTo(solver.probability(), 12);
+    expect(solver.rateAlongPath([at(false, 12 as Card)])).toBeCloseTo(solver.probability(), 12);
   });
 
   it('drops to the played card’s own rate after a suboptimal card', () => {
-    const seven = 5;
-    const path: ForcedStep[] = [
-      { trick: 0, length: 0, fromNorth: false, card: seven, ...all },
-    ];
+    const seven = 5 as Card;
     const fromOpening = solver.openingMoves().find((move) => move.card === seven);
     expect(fromOpening).toBeDefined();
-    expect(solver.rateAlongPath(path)).toBeCloseTo(fromOpening!.probability, 12);
-    expect(solver.rateAlongPath(path)).toBeLessThan(solver.probability());
+    expect(solver.rateAlongPath([at(false, seven)])).toBeCloseTo(fromOpening!.probability, 12);
+    expect(solver.rateAlongPath([at(false, seven)])).toBeLessThan(solver.probability());
   });
 
-  it('only forces the observation class it was given', () => {
-    const ace = 12;
-    // Force the ace, but only when West showed a card outside the class.
-    const path: ForcedStep[] = [
-      { trick: 0, length: 0, fromNorth: false, card: ace, classMembers: [] },
+  it('ignores a step whose visible signature is not the current one', () => {
+    const elsewhere: ForcedStep[] = [
+      { signature: 'nonsense|0|x|||0|0||', fromNorth: false, card: 5 as Card, classMembers: [] },
     ];
-    // With no matching observation the node stays free, so the value is the
-    // best line again rather than the forced card.
-    expect(solver.rateAlongPath(path)).toBeGreaterThanOrEqual(0);
+    expect(solver.rateAlongPath(elsewhere)).toBeCloseTo(solver.probability(), 12);
   });
 
-  it('applies the forced card to North as well', () => {
-    const best = solver.openingMoves().sort((a, b) => b.probability - a.probability)[0];
-    const follow: ForcedStep[] = [
-      { trick: 0, length: 0, fromNorth: best.fromNorth, card: best.card, ...all },
-    ];
-    expect(solver.rateAlongPath(follow)).toBeGreaterThan(0);
-    expect(solver.rateAlongPath(follow)).toBeLessThanOrEqual(solver.probability() + 1e-12);
+  it('never beats the optimal rate, whichever card is forced', () => {
+    for (const move of solver.openingMoves()) {
+      const rate = solver.rateAlongPath([at(move.fromNorth, move.card)]);
+      expect(rate).toBeLessThanOrEqual(solver.probability() + 1e-12);
+      expect(rate).toBeCloseTo(move.probability, 12);
+    }
   });
 });

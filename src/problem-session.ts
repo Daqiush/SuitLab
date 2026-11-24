@@ -5,12 +5,13 @@
  */
 
 import { problemFromPayload, type Problem } from './core/problem';
-import type { ManualSolveInput, ProblemPayload } from './core/solver-protocol';
-import { SolverCancelledError } from './solver-client';
+import type { ManualSolveInput, MeasureLineInput } from './core/solver-protocol';
+import { SolverCancelledError, type SolvedProblem } from './solver-client';
 
 export interface SolverRequester {
-  solveManual(input: ManualSolveInput): Promise<ProblemPayload | null>;
-  generateRandom(): Promise<ProblemPayload>;
+  solveManual(input: ManualSolveInput): Promise<SolvedProblem | null>;
+  generateRandom(): Promise<SolvedProblem>;
+  measureLine(input: MeasureLineInput): Promise<number>;
   cancel(): void;
 }
 
@@ -53,8 +54,23 @@ export class ProblemSession {
     this.requester.cancel();
   }
 
+  /**
+   * Ask the worker for the exposed line's rate. Heavy, so it never runs on the
+   * main thread; the UI applies the answer when it arrives.
+   */
+  async measureLine(steps: MeasureLineInput['steps'], consistent: number[]): Promise<number | null> {
+    const solverId = this.problem?.solverId;
+    if (solverId === undefined) return null;
+    try {
+      return await this.requester.measureLine({ solverId, steps, consistent });
+    } catch (error) {
+      this.options.onError?.(error);
+      return null;
+    }
+  }
+
   private async run(
-    solve: () => Promise<ProblemPayload | null>,
+    solve: () => Promise<SolvedProblem | null>,
     kind: 'manual' | 'random',
   ): Promise<SolveOutcome> {
     this.pending += 1;
@@ -64,9 +80,10 @@ export class ProblemSession {
       if (this.manualPending === 1) this.options.onManual?.(true);
     }
     try {
-      const payload = await solve();
-      if (!payload) return 'unsolvable';
-      this.problem = problemFromPayload(payload);
+      const solved = await solve();
+      if (!solved) return 'unsolvable';
+      this.problem = problemFromPayload(solved.problem);
+      this.problem.solverId = solved.solverId;
       this.options.onProblem(this.problem);
       return 'applied';
     } catch (error) {

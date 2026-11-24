@@ -3,7 +3,12 @@ import { hand } from '../src/core/cards';
 import { SOUTH } from '../src/core/dd';
 import { LineSolver } from '../src/core/line';
 import { problemFromPayload } from '../src/core/problem';
-import { defaultSolverDeps, handleSolverRequest, type SolverWorkerDeps } from '../src/solver.worker';
+import {
+  defaultSolverDeps,
+  handleSolverRequest,
+  type SolvedDeal,
+  type SolverWorkerDeps,
+} from '../src/solver.worker';
 import type { ProblemPayload } from '../src/core/solver-protocol';
 
 const samplePayload: ProblemPayload = {
@@ -29,17 +34,24 @@ const samplePayload: ProblemPayload = {
   },
 };
 
+/** The registry only needs the solver handle; these tests never measure. */
+const stubSolver = {
+  successSet: () => [],
+  outcomesAlongPath: () => new Int8Array(0),
+} as unknown as LineSolver;
+const sampleDeal: SolvedDeal = { solver: stubSolver, payload: samplePayload };
+
 function fakeDeps(overrides: Partial<SolverWorkerDeps> = {}): SolverWorkerDeps {
   return {
-    solveManual: vi.fn(() => samplePayload),
-    generateRandom: vi.fn(() => samplePayload),
+    solveManual: vi.fn(() => sampleDeal),
+    generateRandom: vi.fn(() => sampleDeal),
     ...overrides,
   };
 }
 
 describe('solver worker endpoint', () => {
   it('answers a manual request with the solved payload', () => {
-    const solveManual = vi.fn(() => samplePayload);
+    const solveManual = vi.fn(() => sampleDeal);
     const response = handleSolverRequest(
       {
         type: 'solve-manual',
@@ -49,7 +61,7 @@ describe('solver worker endpoint', () => {
       fakeDeps({ solveManual }),
     );
 
-    expect(response).toEqual({ type: 'completed', requestId: 7, problem: samplePayload });
+    expect(response).toEqual({ type: 'completed', solverId: 1, requestId: 7, problem: samplePayload });
     expect(solveManual).toHaveBeenCalledWith({
       north: 5,
       south: 6,
@@ -60,13 +72,13 @@ describe('solver worker endpoint', () => {
   });
 
   it('passes the seed of a random request through to generation', () => {
-    const generateRandom = vi.fn(() => samplePayload);
+    const generateRandom = vi.fn(() => sampleDeal);
     const response = handleSolverRequest(
       { type: 'generate-random', requestId: 8, seed: 4242 },
       fakeDeps({ generateRandom }),
     );
 
-    expect(response).toEqual({ type: 'completed', requestId: 8, problem: samplePayload });
+    expect(response).toEqual({ type: 'completed', solverId: 1, requestId: 8, problem: samplePayload });
     expect(generateRandom).toHaveBeenCalledWith(4242);
   });
 
@@ -80,7 +92,20 @@ describe('solver worker endpoint', () => {
       fakeDeps({ solveManual: () => null }),
     );
 
-    expect(response).toEqual({ type: 'completed', requestId: 9, problem: null });
+    expect(response).toEqual({ type: 'completed', solverId: 0, requestId: 9, problem: null });
+  });
+
+  it('routes a measure request to the solver registry', () => {
+    const registry = { store: vi.fn(() => 1), measure: vi.fn(() => 0.5) };
+    const input = { solverId: 3, steps: [], consistent: [0, 1] };
+    const response = handleSolverRequest(
+      { type: 'measure-line', requestId: 12, input },
+      fakeDeps(),
+      registry,
+    );
+
+    expect(response).toEqual({ type: 'line-rate', requestId: 12, rate: 0.5 });
+    expect(registry.measure).toHaveBeenCalledWith(input);
   });
 
   it('serialises thrown errors into a failed response', () => {

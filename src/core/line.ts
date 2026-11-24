@@ -55,19 +55,16 @@ export interface LineMoveValue {
 }
 
 /**
- * One card the player has already committed to, together with the defensive
- * cards that count as the same observation. Forcing applies to the whole class:
- * a defender who played an equivalent card is indistinguishable, so the player
- * would have made the same choice.
+ * One card the player has already committed to. The step is matched by the
+ * *visible* state at that moment (see `visibleSignature`), so it only forces
+ * the card where the player really faced that situation: the same visible
+ * cards, with defensive cards folded into their equivalence class.
  */
 export interface ForcedStep {
-  /** Tricks completed when the decision was made. */
-  trick: number;
-  /** Cards already in the trick when the decision was made. */
-  length: number;
+  signature: string;
   fromNorth: boolean;
   card: Card;
-  /** Defensive cards (played in that trick) that count as the same observation. */
+  /** Defensive cards that count as the same observation, for reporting. */
   classMembers: Card[];
 }
 
@@ -130,6 +127,8 @@ export class LineSolver {
   private readonly frontierMemo = new Map<string, StrategyEval[]>();
   /** Cards the exposed line has already committed to (see `rateAlongPath`). */
   private forcedPath: readonly ForcedStep[] = [];
+  /** How defensive cards fold into equivalence classes while matching steps. */
+  private cardClass: (card: Card) => string = (card) => String(card);
 
   constructor(
     private readonly layouts: readonly Hands[],
@@ -174,10 +173,15 @@ export class LineSolver {
    * measured over *every* layout and against best defence. An empty path is the
    * problem's own rate, and a path that only contains optimal cards keeps it.
    */
-  rateAlongPath(path: readonly ForcedStep[], state?: LineState): number {
+  rateAlongPath(
+    path: readonly ForcedStep[],
+    state?: LineState,
+    classOf?: (card: Card) => string,
+  ): number {
     if (this.total === 0) return 0;
     const belief = this.layouts.map((_, i) => i);
     this.forcedPath = path;
+    this.cardClass = classOf ?? ((card) => String(card));
     try {
       const frontier = this.frontierSearch(belief, state ?? this.initialState());
       let best = 0;
@@ -199,6 +203,7 @@ export class LineSolver {
     path: readonly ForcedStep[],
     belief: readonly number[],
     state?: LineState,
+    classOf?: (card: Card) => string,
   ): Int8Array {
     const list = belief.slice();
     if (list.length === 0) {
@@ -207,6 +212,7 @@ export class LineSolver {
       return empty;
     }
     this.forcedPath = path;
+    this.cardClass = classOf ?? ((card) => String(card));
     try {
       const frontier = this.frontierSearch(list, state ?? this.initialState());
       let best: StrategyEval | null = null;
@@ -227,29 +233,52 @@ export class LineSolver {
     }
   }
 
-  /** The card this node must play, when the exposed path pins it. */
-  private forcedCard(state: LineState, seat: Seat): Card | null {
+  /** The step that pins this node, matched on the visible state. */
+  private forcedStep(state: LineState): ForcedStep | null {
     if (this.forcedPath.length === 0) return null;
-    const observed = this.observedDefenderCard(state);
-    const fromNorth = seat === NORTH;
+    const signature = this.visibleSignature(state, this.cardClass);
     for (const step of this.forcedPath) {
-      if (step.trick !== (state.tricksPlayed ?? 0) || step.length !== state.trick.length) continue;
-      if (step.fromNorth !== fromNorth) continue;
-      if (observed !== null && !step.classMembers.includes(observed)) continue;
-      return step.card;
+      if (step.signature === signature) return step;
     }
     return null;
+  }
+
+  /**
+   * Everything the player can see at a decision: completed tricks, the leader,
+   * the cards already in this trick (defenders' via their equivalence class),
+   * the North/South cards left, entries and tricks won. Two histories that only
+   * differ by interchangeable defensive cards share a signature.
+   */
+  visibleSignature(
+    state: LineState,
+    classOf: (card: Card) => string = (card) => String(card),
+  ): string {
+    const trick = state.trick.map((card) => (card === null ? 'x' : classOf(card))).join(',');
+    const mask = (bits: number): string => {
+      const parts: string[] = [];
+      for (let card = 12; card >= 0; card--) {
+        if ((bits & (1 << card)) !== 0) parts.push(classOf(card as Card));
+      }
+      return parts.join('+');
+    };
+    return [
+      state.tricksPlayed ?? 0,
+      state.leader,
+      trick,
+      state.north,
+      state.south,
+      state.entries,
+      state.tricksNS,
+      mask(state.westPlayed),
+      mask(state.eastPlayed),
+    ].join('|');
   }
 
   /** Stable signature of the forced path, so the memo cannot mix forcings. */
   private forcedSignature(): string {
     if (this.forcedPath.length === 0) return '';
     return this.forcedPath
-      .map(
-        (step) =>
-          `${step.trick}.${step.length}.${step.fromNorth ? 'N' : 'S'}.${step.card}.` +
-          `${[...step.classMembers].sort((a, b) => a - b).join('-')}`,
-      )
+      .map((step) => `${step.signature}.${step.fromNorth ? 'N' : 'S'}.${step.card}`)
       .join('_');
   }
 
@@ -438,9 +467,33 @@ export class LineSolver {
   private frontierNorthSouth(belief: number[], state: LineState, seat: Seat): StrategyEval[] {
     // An exposed line pins this node: play the card the player committed to,
     // even if it is not optimal, so the rate reflects the line as played.
-    const forced = this.forcedCard(state, seat);
-    if (forced !== null && ((seat === NORTH ? state.north : state.south) & (1 << forced)) !== 0) {
-      return this.frontierSearch(belief, this.push(state, seat, forced));
+    const forced = this.forcedStep(state);
+    if (forced !== null) {
+      if (forced.fromNorth === (seat === NORTH)) {
+        const hand = seat === NORTH ? state.north : state.south;
+        if ((hand & (1 << forced.card)) !== 0) {
+          return this.frontierSearch(belief, this.push(state, seat, forced.card));
+        }
+      } else if (
+        state.trick.length === 0 &&
+        state.entries > 0 &&
+        state.leader === SOUTH &&
+        (state.north & (1 << forced.card)) !== 0
+      ) {
+        // The player reached North's hand with an entry to play that card.
+        return this.frontierSearch(belief, this.entryLead(state, forced.card));
+      } else if (
+        state.trick.length === 0 &&
+        seat === NORTH &&
+        state.south !== 0 &&
+        (state.south & (1 << forced.card)) !== 0
+      ) {
+        // North is on lead but the player let South take over for free.
+        return this.frontierSearch(
+          belief,
+          this.push({ ...state, leader: SOUTH }, SOUTH, forced.card),
+        );
+      }
     }
 
     const alternatives: StrategyEval[][] = [];

@@ -1,5 +1,6 @@
+import type { Card } from './cards';
 import type { Hands, Seat } from './dd';
-import type { LineSolverSnapshot } from './line';
+import type { ForcedStep, LineSolverSnapshot } from './line';
 import type { TargetKind } from './problem';
 
 export const RANDOM_SOLVE_TIMEOUT_MS = 10_000;
@@ -25,15 +26,33 @@ export interface ProblemPayload {
   layouts: Hands[];
   ddValues: number[];
   lineSnapshot: LineSolverSnapshot;
+  /**
+   * Defender cards that are interchangeable for this deal (the West-East table's
+   * `x` grouping), as `[card, classMembers]` pairs so the payload stays
+   * structured-cloneable.
+   */
+  defenderClasses?: [Card, Card[]][];
+}
+
+/** Ask the worker that solved a problem for the exposed line's global rate. */
+export interface MeasureLineInput {
+  /** Handle returned with the completed problem. */
+  solverId: number;
+  /** Cards North/South already committed to, in order. */
+  steps: ForcedStep[];
+  /** Layout indices still consistent with the cards played so far. */
+  consistent: number[];
 }
 
 export type SolverRequest =
   | { type: 'solve-manual'; requestId: number; input: ManualSolveInput }
   | { type: 'generate-random'; requestId: number; seed: number }
+  | { type: 'measure-line'; requestId: number; input: MeasureLineInput }
   | { type: 'cancel'; requestId: number };
 
 export type SolverResponse =
-  | { type: 'completed'; requestId: number; problem: ProblemPayload | null }
+  | { type: 'completed'; requestId: number; solverId: number; problem: ProblemPayload | null }
+  | { type: 'line-rate'; requestId: number; rate: number }
   | { type: 'timed-out'; requestId: number }
   | { type: 'cancelled'; requestId: number }
   | { type: 'failed'; requestId: number; error: string };
@@ -41,5 +60,11 @@ export type SolverResponse =
 export function isTerminalSolverResponse(value: unknown): value is SolverResponse {
   if (typeof value !== 'object' || value === null) return false;
   const type = (value as { type?: unknown }).type;
-  return type === 'completed' || type === 'timed-out' || type === 'cancelled' || type === 'failed';
+  return (
+    type === 'completed' ||
+    type === 'line-rate' ||
+    type === 'timed-out' ||
+    type === 'cancelled' ||
+    type === 'failed'
+  );
 }

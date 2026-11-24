@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SOUTH } from '../src/core/dd';
 import type { ProblemPayload, SolverRequest, SolverResponse } from '../src/core/solver-protocol';
 import {
@@ -75,10 +75,10 @@ describe('SolverClient', () => {
     const solved = client.solveManual({ north: 1, south: 2, northEntries: 0, target: 3 });
 
     expect(workers[0].posted[0]).toMatchObject({ type: 'solve-manual', requestId: 1 });
-    workers[0].reply({ type: 'completed', requestId: 99, problem: payload });
-    workers[0].reply({ type: 'completed', requestId: 1, problem: payload });
+    workers[0].reply({ type: 'completed', solverId: 1, requestId: 99, problem: payload });
+    workers[0].reply({ type: 'completed', solverId: 1, requestId: 1, problem: payload });
 
-    await expect(solved).resolves.toBe(payload);
+    await expect(solved).resolves.toEqual({ problem: payload, solverId: 1 });
   });
 
   it('keeps a manual solve alive past the random timeout', async () => {
@@ -89,8 +89,8 @@ describe('SolverClient', () => {
     expect(workers.length).toBe(1);
     expect(workers[0].terminated).toBe(false);
 
-    workers[0].reply({ type: 'completed', requestId: 1, problem: payload });
-    await expect(solved).resolves.toBe(payload);
+    workers[0].reply({ type: 'completed', solverId: 1, requestId: 1, problem: payload });
+    await expect(solved).resolves.toEqual({ problem: payload, solverId: 1 });
   });
 
   it('terminates the worker on cancel and starts a fresh one afterwards', async () => {
@@ -103,8 +103,8 @@ describe('SolverClient', () => {
 
     const next = client.solveManual({ north: 1, south: 2, northEntries: 0, target: 3 });
     expect(workers.length).toBe(2);
-    workers[1].reply({ type: 'completed', requestId: workers[1].posted[0].requestId, problem: payload });
-    await expect(next).resolves.toBe(payload);
+    workers[1].reply({ type: 'completed', solverId: 1, requestId: workers[1].posted[0].requestId, problem: payload });
+    await expect(next).resolves.toEqual({ problem: payload, solverId: 1 });
   });
 
   it('retries a random solve that exceeds ten seconds', async () => {
@@ -123,10 +123,11 @@ describe('SolverClient', () => {
 
     workers[1].reply({
       type: 'completed',
+      solverId: 1,
       requestId: workers[1].posted[0].requestId,
       problem: payload,
     });
-    await expect(generated).resolves.toBe(payload);
+    await expect(generated).resolves.toEqual({ problem: payload, solverId: 1 });
   });
 
   it('drops a late completion from a terminated worker', async () => {
@@ -136,14 +137,15 @@ describe('SolverClient', () => {
     const firstRequestId = firstWorker.posted[0].requestId;
 
     vi.advanceTimersByTime(10_000);
-    firstWorker.reply({ type: 'completed', requestId: firstRequestId, problem: payload });
+    firstWorker.reply({ type: 'completed', solverId: 1, requestId: firstRequestId, problem: payload });
 
     workers[1].reply({
       type: 'completed',
+      solverId: 1,
       requestId: workers[1].posted[0].requestId,
       problem: { ...payload, successRate: 0.25 },
     });
-    await expect(generated).resolves.toMatchObject({ successRate: 0.25 });
+    await expect(generated).resolves.toMatchObject({ problem: { successRate: 0.25 } });
   });
 
   it('surfaces a failed solve as a rejected promise', async () => {
