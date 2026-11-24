@@ -133,6 +133,7 @@ function makeButton(
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `card ${classes}`.trim();
+  button.dataset.card = String(card);
   button.innerHTML = cardFace(card);
   if (onClick) {
     button.addEventListener('click', onClick);
@@ -346,7 +347,9 @@ function renderMessage(): void {
     messageEl.innerHTML = `<span class="stamp">未达标</span>${deviationText(game.deviation)}`;
     return;
   }
-  if (game.deviation) {
+  // Mid-deal feedback only: the verdict itself waits for the last trick, and
+  // this line follows the 当前最优 spoiler toggle.
+  if (game.deviation && statVisibility.best) {
     messageEl.classList.add('failure');
     messageEl.textContent = deviationText(game.deviation);
     return;
@@ -577,20 +580,18 @@ async function applyFixedDeal(): Promise<void> {
 
 async function newProblem(): Promise<void> {
   if (session.busy) return;
-  const started = performance.now();
   const input = pendingQueryDeal;
   const fromQuery = input !== null;
   pendingQueryDeal = null;
   pendingUrlFix = fromQuery;
 
+  // A slow deal is expected for hard holdings: fixed deals offer the 取消
+  // control, and random deals are retried silently after ten seconds.
   if (fromQuery) await session.solveManual(input);
   else await session.newRandom();
 
   if (queryDeal.requested && !queryDeal.input) {
     messageEl.textContent = '指定牌型过于平凡或无法出题，已改为随机出题。';
-  }
-  if (performance.now() - started > 8000) {
-    fileReport('生成题目耗时过长', undefined, performance.now() - started);
   }
 }
 

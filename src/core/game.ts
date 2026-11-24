@@ -286,11 +286,9 @@ export class Game {
     if (!option) throw new Error(`illegal North/South card: ${card}`);
 
     const bestWins = Math.max(...options.map((o) => o.wins), 0);
-    if (bestWins === 0) {
-      this.status = 'failed';
-      this.message = '当前已没有任何分布能完成目标。';
-      return;
-    }
+    // Even when no layout can still reach the target the deal is played out:
+    // the verdict is only given once the suit is finished (or North runs out
+    // of entries with a void South), never on a single intermediate card.
 
     const ctx = this.contextFor(fromNorth, option.entryLead, option.freeLeadFromSouth, card);
     const afterState: LineState = {
