@@ -1,0 +1,123 @@
+/**
+ * Defender card equivalence, as observed in SuitPlay's West-East table.
+ *
+ * A defender card is interchangeable with another when swapping their
+ * ownership between West and East never distinguishes any layout: for every
+ * goal the table reports, a layout and its swapped twin have the same outcome
+ * under the optimal line.
+ *
+ * That is *not* "the swap keeps the score the same" — swapping two cards only
+ * permutes the layout space, so scores are preserved for free. The test has to
+ * be per layout, and it is enough to look at the base line's outcomes once:
+ * if `win(σ(l)) !== win(l)` for some layout `l`, the two cards genuinely
+ * distinguish a line and must stay separate (this is why the queen is named in
+ * KT83|AJ74 while 9/6/5/2 collapse to `x`).
+ *
+ * Cost: one solve per goal, then pure index arithmetic per candidate pair.
+ */
+
+import { Card } from './cards';
+import { EAST, Hands, WEST } from './dd';
+import { LineSolver, type LineState } from './line';
+
+/** Swap the ownership of two cards between the two defenders. */
+export function swapDefenderOwnership(layouts: readonly Hands[], a: Card, b: Card): Hands[] {
+  return layouts.map(([s, w, n, e]) => {
+    const westHasA = (w & (1 << a)) !== 0;
+    const westHasB = (w & (1 << b)) !== 0;
+    if (westHasA === westHasB) return [s, w, n, e] as Hands;
+    const west = westHasA ? (w & ~(1 << a)) | (1 << b) : (w & ~(1 << b)) | (1 << a);
+    const east = westHasA ? (e & ~(1 << b)) | (1 << a) : (e & ~(1 << a)) | (1 << b);
+    return [s, west, n, east] as Hands;
+  });
+}
+
+/** Cards the defenders can still hold in this position. */
+export function defenderCards(layouts: readonly Hands[], state: LineState): Card[] {
+  const mask = layouts.reduce((all, layout) => {
+    const west = layout[WEST] & ~state.westPlayed;
+    const east = layout[EAST] & ~state.eastPlayed;
+    return all | west | east;
+  }, 0);
+  return ([...Array(13).keys()] as Card[]).filter((card) => ((mask >> card) & 1) === 1);
+}
+
+const layoutKey = (hands: Hands): string => hands.join('|');
+
+function winningSet(
+  layouts: Hands[],
+  weights: readonly number[],
+  target: number,
+  state: LineState,
+): boolean[] {
+  const solver = new LineSolver(layouts, weights, target, state.entries, 'low', state.leader);
+  const wins = new Set(
+    solver.successSet(
+      layouts.map((_, index) => index),
+      state,
+    ),
+  );
+  return layouts.map((_, index) => wins.has(index));
+}
+
+export interface EquivalenceOptions {
+  /** Every goal the table reports; invariance must hold for all of them. */
+  targets: readonly number[];
+}
+
+/**
+ * Map each defender card to a class id: the class members' card indices in
+ * descending order, comma separated.
+ */
+export function defenderEquivalenceClasses(
+  layouts: readonly Hands[],
+  weights: readonly number[],
+  state: LineState,
+  options: EquivalenceOptions,
+): Map<Card, string> {
+  const cards = defenderCards(layouts, state);
+  const indexByKey = new Map(layouts.map((layout, index) => [layoutKey(layout), index]));
+  const outcomes = options.targets
+    .filter((target) => target >= 1)
+    .map((target) => winningSet([...layouts], weights, target, state));
+
+  const parent = new Map<Card, Card>(cards.map((card) => [card, card]));
+  const root = (card: Card): Card => {
+    let current = card;
+    while (parent.get(current) !== current) current = parent.get(current) as Card;
+    return current;
+  };
+
+  for (let i = 0; i < cards.length; i++) {
+    for (let j = i + 1; j < cards.length; j++) {
+      const swapped = swapDefenderOwnership(layouts, cards[i], cards[j]);
+      const permutation = swapped.map((layout) => indexByKey.get(layoutKey(layout)) ?? -1);
+      const invariant = outcomes.every((win) =>
+        permutation.every((targetIndex, index) => targetIndex >= 0 && win[targetIndex] === win[index]),
+      );
+      if (invariant) parent.set(root(cards[i]), root(cards[j]));
+    }
+  }
+
+  const groups = new Map<Card, Card[]>();
+  for (const card of cards) {
+    const key = root(card);
+    const list = groups.get(key) ?? [];
+    list.push(card);
+    groups.set(key, list);
+  }
+  const ids = new Map<Card[], string>();
+  for (const list of groups.values()) {
+    ids.set(list, [...list].sort((a, b) => b - a).join(','));
+  }
+
+  const result = new Map<Card, string>();
+  for (const card of cards) result.set(card, ids.get(groups.get(root(card)) as Card[]) as string);
+  return result;
+}
+
+/** Class members of `card`, descending. */
+export function classOf(classes: Map<Card, string>, card: Card): number[] {
+  const id = classes.get(card);
+  return id === undefined ? [] : id.split(',').map(Number);
+}
