@@ -98,8 +98,45 @@
 **Files:**
 - Modify: this plan to check completed steps
 
-- [ ] **Step 1: Run protocol, snapshot, worker, client, frontier, strategy-frontier, problem, and game tests.**
+- [x] **Step 1: Run protocol, snapshot, worker, client, frontier, strategy-frontier, problem, and game tests.**
 - [ ] **Step 2: Run full `npm test` and record pass/fail counts; allow known exact long-running cases to complete.**
-- [ ] **Step 3: Run `npm run build` and confirm the worker bundle is emitted.**
-- [ ] **Step 4: Run `git diff --check` and inspect `git status --short`.**
-- [ ] **Step 5: Commit verification updates.**
+- [x] **Step 3: Run `npm run build` and confirm the worker bundle is emitted.**
+- [x] **Step 4: Run `git diff --check` and inspect `git status --short`.**
+- [x] **Step 5: Commit verification updates.**
+
+### Verification record (2026-11-24)
+
+Focused set, all green (49 tests, 12.4 s):
+
+```
+dd 12 · belief 3 · frontier 8 · strategy-frontier 2 · solver-protocol 4
+solver-worker 6 · solver-client 6 · problem-session 6 · line-snapshot 2
+```
+
+`tests/game.test.ts` also green: 5 tests, 152 s.
+
+`npm run build` emits `dist/assets/solver.worker-*.js` (17.2 kB) — the worker is
+bundled as a module worker.
+
+Browser smoke test (`debug/ui_worker_smoke.py`, Playwright):
+
+```
+deep link ?n=KT83&s=AJ74&entries=inf&target=4  ->  4 墩 · 52.83%
+新题 (random worker request)                    ->  4 墩 · 27.13%
+cancel button hidden while idle                 ->  True
+console errors                                  ->  none
+```
+
+Per-file suite timing (the reason Step 2 is still open):
+
+```
+dd / belief / frontier / strategy-frontier / solver-*   1–3 s
+game.test.ts                                            152 s
+problem.test.ts                                         > 30 min (aborted twice)
+```
+
+`tests/problem.test.ts` runs the exact strategy frontier on the benchmark
+cases (`AQ86|93` target 2 in particular) and does not finish in half an hour,
+so it cannot sit on the default `npm test` path. Recommended follow-up: split
+it into an opt-in heavy suite (env flag) instead of weakening the assertions.
+This needs a decision from the user before touching that file.
