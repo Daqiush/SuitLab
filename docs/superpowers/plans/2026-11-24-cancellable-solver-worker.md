@@ -31,11 +31,11 @@
 - Modify: `src/core/problem.ts`
 - Create: `tests/line-snapshot.test.ts`
 
-- [ ] **Step 1: Write a failing round-trip test comparing probability, opening moves, and one `probabilityFor` continuation before and after snapshot restoration.**
-- [ ] **Step 2: Run the test and verify failure because snapshot APIs are absent.**
-- [ ] **Step 3: Add structured-clone-safe `LineSolverSnapshot`, `snapshot()`, and `fromSnapshot()` without serializing temporary debug state.**
-- [ ] **Step 4: Add `problemToPayload()` and `problemFromPayload()`; verify that `Problem.line` is restored and no root recomputation is required.**
-- [ ] **Step 5: Run snapshot plus existing frontier tests and commit.**
+- [x] **Step 1: Write a failing round-trip test comparing probability, opening moves, and one `probabilityFor` continuation before and after snapshot restoration.**
+- [x] **Step 2: Run the test and verify failure because snapshot APIs are absent.**
+- [x] **Step 3: Add structured-clone-safe `LineSolverSnapshot`, `snapshot()`, and `fromSnapshot()` without serializing temporary debug state.**
+- [x] **Step 4: Add `problemToPayload()` and `problemFromPayload()`; verify that `Problem.line` is restored and no root recomputation is required.**
+- [x] **Step 5: Run snapshot plus existing frontier tests and commit.**
 
 ## Chunk 2: Worker execution and request control
 
@@ -45,11 +45,11 @@
 - Create: `src/solver.worker.ts`
 - Create: `tests/solver-worker.test.ts`
 
-- [ ] **Step 1: Write failing tests for manual problem construction, seeded random generation, exact completion payloads, and exception serialization.**
-- [ ] **Step 2: Run the focused test and verify the endpoint harness is missing.**
-- [ ] **Step 3: Extract a testable `handleSolverRequest()` and connect it to `self.onmessage`.**
-- [ ] **Step 4: Ensure cancellation is handled by worker termination rather than cooperative polling inside frontier recursion.**
-- [ ] **Step 5: Run focused tests and commit.**
+- [x] **Step 1: Write failing tests for manual problem construction, seeded random generation, exact completion payloads, and exception serialization.**
+- [x] **Step 2: Run the focused test and verify the endpoint harness is missing.**
+- [x] **Step 3: Extract a testable `handleSolverRequest()` and connect it to `self.onmessage`.**
+- [x] **Step 4: Ensure cancellation is handled by worker termination rather than cooperative polling inside frontier recursion.**
+- [x] **Step 5: Run focused tests and commit.**
 
 ### Task 4: Build the request controller
 
