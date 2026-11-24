@@ -53,6 +53,22 @@ export interface LineMoveValue {
   probability: number;
 }
 
+/**
+ * Plain-data form of a pre-warmed solver. Everything here survives
+ * `structuredClone`, so the solver worker can hand a solved problem back to
+ * the main thread without re-running the root search.
+ */
+export interface LineSolverSnapshot {
+  layouts: Hands[];
+  weights: number[];
+  target: number;
+  northEntries: number;
+  tieBreak: TieBreak;
+  openingLeader: Seat;
+  /** Serialised frontier memo: [state key, pruned strategy frontier]. */
+  frontierMemo: [string, StrategyEval[]][];
+}
+
 export type TieBreak = 'low' | 'adversarial';
 
 const COMB: number[][] = (() => {
@@ -133,6 +149,35 @@ export class LineSolver {
     const belief = this.layouts.map((_, i) => i);
     const value = this.frontierValue(belief, this.initialState());
     return value / this.total;
+  }
+
+  /** Plain-data snapshot of the warmed solver, safe to send to another thread. */
+  snapshot(): LineSolverSnapshot {
+    return {
+      layouts: this.layouts.map((hands) => [...hands] as Hands),
+      weights: [...this.weights],
+      target: this.target,
+      northEntries: this.northEntries,
+      tieBreak: this.tieBreak,
+      openingLeader: this.openingLeader,
+      frontierMemo: [...this.frontierMemo.entries()],
+    };
+  }
+
+  /** Rebuild a solver from a snapshot, keeping its warmed frontier memo. */
+  static fromSnapshot(snapshot: LineSolverSnapshot): LineSolver {
+    const solver = new LineSolver(
+      snapshot.layouts,
+      snapshot.weights,
+      snapshot.target,
+      snapshot.northEntries,
+      snapshot.tieBreak,
+      snapshot.openingLeader,
+    );
+    for (const [key, frontier] of snapshot.frontierMemo) {
+      solver.frontierMemo.set(key, frontier);
+    }
+    return solver;
   }
 
   /** Honest success probability from a belief set and a position (game hook). */

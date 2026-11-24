@@ -1,4 +1,5 @@
 import type { Hands, Seat } from './dd';
+import type { LineSolverSnapshot } from './line';
 import type { TargetKind } from './problem';
 
 export const RANDOM_SOLVE_TIMEOUT_MS = 10_000;
@@ -23,7 +24,7 @@ export interface ProblemPayload {
   layoutCount: number;
   layouts: Hands[];
   ddValues: number[];
-  lineSnapshot: unknown;
+  lineSnapshot: LineSolverSnapshot;
 }
 
 export type SolverRequest =

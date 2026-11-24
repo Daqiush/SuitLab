@@ -45,7 +45,15 @@ describe('solver worker protocol', () => {
       layoutCount: 1,
       layouts: [[2, 4, 1, 8]],
       ddValues: [2],
-      lineSnapshot: { version: 1 },
+      lineSnapshot: {
+        layouts: [[2, 4, 1, 8]],
+        weights: [1],
+        target: 2,
+        northEntries: 0,
+        tieBreak: 'low',
+        openingLeader: SOUTH,
+        frontierMemo: [],
+      },
     };
 
     expect(payload).not.toHaveProperty('line');

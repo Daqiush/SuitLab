@@ -14,6 +14,7 @@
 import { ALL_CARDS, Card, FULL_MASK, cardsOf, countOf } from './cards';
 import { DoubleDummySolver, Hands, NORTH, SOUTH, Seat, solveTricks } from './dd';
 import { LineSolver, layoutWeights } from './line';
+import type { ProblemPayload } from './solver-protocol';
 
 /** Honest probability that the best line takes `target` tricks. */
 function lineSolverFor(
@@ -409,4 +410,54 @@ export function generateProblem(rng: Rng = Math.random, attempts = 200): Problem
     if (problem) return problem;
   }
   throw new Error('could not generate a non-degenerate single-suit problem');
+}
+
+/**
+ * Serializable form of a problem: the class instance is replaced by its
+ * snapshot, so the whole payload survives `structuredClone` on the way back
+ * from the solver worker.
+ */
+export function problemToPayload(problem: Problem): ProblemPayload {
+  const line =
+    problem.line ??
+    new LineSolver(
+      problem.layouts,
+      layoutWeights(problem.north, problem.south, problem.layouts),
+      problem.target,
+      problem.northEntries,
+      'low',
+      problem.openingLeader,
+    );
+  return {
+    north: problem.north,
+    south: problem.south,
+    northEntries: problem.northEntries,
+    openingLeader: problem.openingLeader,
+    roundLimit: problem.roundLimit,
+    target: problem.target,
+    targetKind: problem.targetKind,
+    successRate: problem.successRate,
+    layoutCount: problem.layoutCount,
+    layouts: problem.layouts.map((hands) => [...hands] as Hands),
+    ddValues: [...problem.ddValues],
+    lineSnapshot: line.snapshot(),
+  };
+}
+
+/** Rebuild a problem, with its pre-warmed line solver, from a payload. */
+export function problemFromPayload(payload: ProblemPayload): Problem {
+  return {
+    north: payload.north,
+    south: payload.south,
+    northEntries: payload.northEntries,
+    openingLeader: payload.openingLeader,
+    roundLimit: payload.roundLimit,
+    target: payload.target,
+    targetKind: payload.targetKind,
+    successRate: payload.successRate,
+    layoutCount: payload.layoutCount,
+    layouts: payload.layouts,
+    ddValues: payload.ddValues,
+    line: LineSolver.fromSnapshot(payload.lineSnapshot),
+  };
 }
