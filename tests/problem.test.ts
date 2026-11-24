@@ -15,14 +15,20 @@ describe('problem generation', () => {
   it.each([
     ['KT83', 'AJ74', 4, 0.528261],
     ['KT83', 'AJ74', 3, 1],
-    ['AKT82', '64', 4, 0.51677],
-    ['AKT82', '64', 3, 0.903727],
+    ['AKT82', '64', 4, 0.500621],
+    ['AKT82', '64', 3, 0.907764],
     ['AQ86', '93', 2, 0.743851],
     ['AQ86', '93', 3, 0.079938],
   ])('keeps the accepted benchmark for %s opposite %s, target %i', (north, south, target, rate) => {
     const problem = problemFromHands(hand(north), hand(south), Infinity, SOUTH, target);
     expect(problem).not.toBeNull();
     expect(problem!.successRate).toBeCloseTo(rate, 5);
+  });
+
+  it('does not splice SuitPlay A and B lines for AT98 opposite K432', () => {
+    const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
+    expect(problem).not.toBeNull();
+    expect(problem!.successRate).toBeCloseTo(0.090435, 5);
   });
 
   it('ranks the accepted opening leads for KT83 opposite AJ74, four tricks', () => {
@@ -33,7 +39,7 @@ describe('problem generation', () => {
       moves.find((move) => !move.fromNorth && move.card === card)?.probability;
     expect(southRate(12)).toBeCloseTo(0.528261, 5); // A
     expect(southRate(2)).toBeCloseTo(0.528261, 5); // 4
-    expect(southRate(5)).toBeCloseTo(0.429565, 5); // 7
+    expect(southRate(5)).toBeCloseTo(0.423913, 5); // 7
     expect(southRate(9)).toBeCloseTo(0.5, 5); // J
   });
 

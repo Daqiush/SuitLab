@@ -1,144 +1,249 @@
 # SuitLab
 
-交接文档。写给下一个接手的人/代理：现状、口径、验收数据、已知问题、下一步。
-规则性约束（界面文案等）见 `AGENTS.md`，本文不重复，只做索引。
+> 2026-11-24 交接（worktree `codex/mixed-defence-beliefs` 已合回 `master`）。
+> 下一个接手者先读 `AGENTS.md`；界面文案硬规则仍然有效。
+>
+> **接手时先看第 11 节：任务 1–7 已完成，遗留项与验证记录都在那里。**
 
----
+## 1. 工作位置
 
-## 1. 目标
+- 主仓库：`D:\A0_bridge\BridgeSoftware\test\Suitplay_tester`
+- 当前隔离 worktree：`D:\A0_bridge\BridgeSoftware\test\Suitplay_tester\.worktrees\mixed-defence-beliefs`
+- 当前分支：`codex/mixed-defence-beliefs`
+- 不要在主工作树继续这项实验。
+- 用户要求停止时，没有继续实现、没有提交未完成代码。
 
-把 SuitPlay 的单套（单一花色）打法分析，做成一个**可交互的网页训练器**：
-南北手牌可见、东西分布未知、程序判定你这一手是否是"最高成功率"的打法；东西的分布会配合或背叛你。
-未来部署到 Fly（已有 `Dockerfile` + `fly.toml`）。
+## 2. 已确认的算法结论
 
-## 2. 代码地图
+SuitPlay 的核心不是“每个分布挑一张防守牌再做标量贝叶斯搜索”，而是完整策略集合/前沿：
 
-| 文件 | 职责 |
+1. 终局生成按隐藏分布索引的结果向量。
+2. 南北节点合并可选打法，保留非支配结果。
+3. 东西节点枚举可见防守牌；庄家的完整条件策略确定后，同一分布可在多个防守观察分支中出现，东西方对重叠分布取庄家较差结果。
+4. 最后才用空位概率权重评价目标成功率。
+
+关键例子：
+
+- 东家可能为单张 Q、单张 J、或 QJ 双张，权重分别为 2.83、2.83、3.39。
+- 庄家完整策略：
+  - Q/J 后都飞：5.66
+  - Q/J 后都击落：3.39
+  - 一边飞一边击落：2.83（QJ 选择使庄家失败的那张大牌）
+- 因此 SuitPlay 选择“两边都飞”不需要假设 Q/J 各 50%。
+
+反编译证据在 `SuitPlay.exe.c`：
+
+- `FUN_00481c9c`：整数分布权重。
+- `FUN_00484df0`：策略集合并与支配剪枝。
+- `FUN_00484ec4`：策略集合笛卡尔组合。
+- `FUN_004850ac` / `FUN_00485464`：南北合法牌递归。
+- `FUN_004851f4` / `FUN_00485694`：东西合法牌递归。
+- `FUN_004878b8`：最终按权重统计目标成功率。
+- RTTI 字符串：`TEval`、`TTerm`、`TFactor`、`TStratSet`、`TProbStrat`。
+
+详细设计：
+
+- `docs/superpowers/specs/2026-11-24-mixed-defence-beliefs-design.md`
+- `docs/superpowers/plans/2026-11-24-suitplay-strategy-frontier.md`
+
+## 3. 已提交的策略前沿基础
+
+最近相关提交：
+
+```
+6b605fd feat: add strategy frontier primitives
+af6ee99 feat: combine adversarial observation branches
+3bd35a0 feat: evaluate complete conditional strategies
+974ce22 docs: design cancellable solver worker
+802d300 docs: plan cancellable solver worker
+be53ff2 feat: define solver worker protocol
+```
+
+已提交文件：
+
+- `src/core/frontier.ts`
+- `src/core/strategy-frontier.ts`
+- `tests/frontier.test.ts`
+- `tests/strategy-frontier.test.ts`
+- `src/core/solver-protocol.ts`
+- 相应设计/实施计划
+
+已验证：
+
+```
+npm test -- tests/frontier.test.ts tests/strategy-frontier.test.ts
+# 10 tests passed（最后一次在 evaluationKey 修改前为 10；修改后也单独跑过并通过）
+
+npm test -- tests/solver-protocol.test.ts
+# 4 tests passed
+```
+
+## 4. 当前未提交的精确 LineSolver 改动
+
+`src/core/line.ts` 有约 120 行未提交改动：
+
+- `probability()`、`probabilityFor()`、`openingMoves()` 已切换到 `frontierSearch`。
+- 终局使用全分布 `Int8Array` 成败向量。
+- 南北节点使用 `unionFrontiers`。
+- 东西节点按每张可见防守牌建立分支；同一分布可进入多个合法牌分支；组合时用 `adversarialMerge` 对重叠分布取最小值。
+- 仍保留旧 `search / defenderValue / winSet`，所以当前是过渡状态。
+- **重要：`successSet()` 仍走旧算法，与新概率算法不一致，不能当成完成。**
+
+未提交的 `src/core/frontier.ts` 变更：
+
+- `evaluationKey()` 改为只按 outcome 向量去重，不再包含策略标签。
+- 原因：不同标签但相同结果的策略必须折叠，否则前沿爆炸。
+- `tests/frontier.test.ts` 增加了对应测试，已红→绿验证。
+
+## 5. 已取得的真实牌例结果
+
+用未提交的精确前沿实现验证：
+
+### 已通过
+
+```
+AKT82 | 64，目标 4：50.0621%
+AT98  | K432，目标 4：9.0435%
+KT83  | AJ74，目标 4 总体：52.8261%
+KT83  | AJ74，目标 3：100%
+AKT82 | 64，目标 3：90.7763975%
+```
+
+`AKT82|64` 目标 3 的旧测试值 `90.3727%` 是错的；用户最初 SuitPlay 截图显示 `90.7764%`。未提交测试已改为 `0.907764`。
+
+### KT83 首攻 7 的重要修正
+
+新前沿得到：
+
+```
+7 首攻：42.3913043%
+```
+
+旧测试是 `42.9565%`。调试脚本 `debug/kt83_frontier_diff.ts`（被 gitignore）比较了成功集合，证明旧数值把互不兼容的防守观察分支拼成一条线；不是单纯少/多一个分布。未提交测试已改为 `0.423913`。
+
+曾尝试只保留双明手最优防守牌，结果仍为 `42.3913%`，所以差异不是“是否保留双明手较差防守牌”。该临时尝试已撤回，当前前沿仍枚举所有合法防守牌。
+
+### 尚未完成
+
+`AQ86|93` 目标 2 的精确运行超过 4 分钟，被手动中止，没有取得结果。用户补充：SuitPlay 处理该牌也约需一分钟，因此这是固有的策略前沿膨胀，但 TypeScript 当前实现仍偏慢。
+
+不要声称完整基准已通过。
+
+## 6. 当前测试状态
+
+最后明确运行的红测试：
+
+```
+npm test -- tests/line-snapshot.test.ts
+```
+
+结果：2 项按预期失败，因为尚未实现：
+
+- `LineSolver.snapshot()`
+- `LineSolver.fromSnapshot()`
+- `problemToPayload()`
+- `problemFromPayload()`
+
+`tests/line-snapshot.test.ts` 是未跟踪文件，已经完成 TDD 的 RED 阶段，下一步应实现最小快照功能。
+
+没有运行完整 `npm test`，也没有运行最终 `npm run build`。
+
+## 7. 后台求解与取消：用户已确认
+
+用户确认：
+
+- 手动牌例：后台继续精确计算，可随时取消。
+- 随机出题：单次墙钟超时 **10 秒**，超时静默换题。
+- 不返回截断/近似概率。
+- 新界面文字只允许必要的最短 `取消`。
+
+设计与计划：
+
+- `docs/superpowers/specs/2026-11-24-cancellable-solver-worker-design.md`
+- `docs/superpowers/plans/2026-11-24-cancellable-solver-worker.md`
+
+已提交 Task 1：
+
+- `src/core/solver-protocol.ts`
+- `tests/solver-protocol.test.ts`
+- 常量 `RANDOM_SOLVE_TIMEOUT_MS = 10_000`
+
+Worker 设计的关键点：
+
+- CPU 求解放入 Web Worker。
+- 取消通过 `worker.terminate()` 保证立即生效。
+- 每个请求有 `requestId`，迟到结果必须丢弃。
+- 随机题超时后终止 Worker、创建新 Worker、静默重试。
+- `Problem.line` 是类实例，不能直接 structured-clone。
+- Worker 必须返回可克隆的 `LineSolverSnapshot`；主线程从快照恢复预热缓存，不能重新跑根搜索。
+
+## 8. 下一步精确入口
+
+按顺序：
+
+1. **不要重新写测试。** 直接从 `tests/line-snapshot.test.ts` 的 RED 状态继续。
+2. 在 `src/core/line.ts` 实现：
+   - `LineSolverSnapshot`
+   - `snapshot()`
+   - `LineSolver.fromSnapshot()`
+   - 至少序列化 `layouts / weights / target / northEntries / tieBreak / openingLeader / frontierMemo`
+3. 在 `src/core/problem.ts` 实现：
+   - `problemToPayload()`
+   - `problemFromPayload()`
+4. 把 `ProblemPayload.lineSnapshot` 从 `unknown` 收紧为 `LineSolverSnapshot`。
+5. 运行：
+   ```
+   npm test -- tests/line-snapshot.test.ts
+   npm test -- tests/frontier.test.ts tests/strategy-frontier.test.ts tests/solver-protocol.test.ts
+   ```
+6. 提交快照检查点后，再执行 Worker endpoint / client / UI 任务。
+7. 回到策略前沿计划时，必须修复 `successSet()` 与新前沿不一致的问题，并决定如何从最优完整策略恢复运行时防守支持。
+
+## 9. git 状态
+
+分支 `codex/mixed-defence-beliefs` 的工作已全部提交，并已合回 `master`（worktree 目录 `.worktrees/mixed-defence-beliefs` 保留）。
+`src/core/line.ts` 现在只有一条求解路径（策略前沿）；旧的双明手式 `search`/`winSet`/`defenderValue` 已删除。
+
+## 10. 约束与注意事项
+
+- 遵守 `AGENTS.md`：未经明确许可不增加解释性界面文案。
+- 用户已明确许可的新增文字只有最短 `取消`。
+- 一墩结束后的收牌交互等既有规则不变。
+- 不要用预算耗尽后返回当前最佳值的方式伪装精确结果。
+- 随机出题 10 秒超时是墙钟行为；测试必须用 fake worker/fake timer，不要真的等待 10 秒。
+- 手动牌例没有普通超时，只有用户取消和极端安全故障。
+
+## 11. 第 8 节任务的完成情况（2026-11-24）
+
+第 8 节列的 7 步全部完成，其中第 7 步（`successSet()` 一致性）已修复：
+
+| 提交 | 内容 |
 |---|---|
-| `src/core/cards.ts` | 单花色 13 张牌的位掩码（bit i = 点数 i，0=2 … 12=A） |
-| `src/core/dd.ts` | 双明手求解器（minimax，看牌打）。**只负责"已知分布下的最优墩数"** |
-| `src/core/line.ts` | 诚实 line 求解器（POMDP 式）：首攻前不能看牌，防守方等价牌取最伤你的选择 |
-| `src/core/rules.ts` | **领出/进手公共规则**（`resolveTrick` / `nextLead`），dd、line、game 共用，禁止各写一份 |
-| `src/core/problem.ts` | 出题：随机发牌、枚举东西分布、算目标与成功率、预加载 line 求解器 |
-| `src/core/game.ts` | 对局引擎：分布集合收缩、配合/背叛、领出与进手、分支记录 |
-| `src/main.ts` | 界面逻辑（出牌、提示、统计、复现输入、错误报告） |
-| `index.html` / `src/style.css` | 凸版"桥牌报纸专栏"风格界面 |
-| `tests/*.test.ts` | 28 个用例（dd / problem / game） |
-| `debug/*.ts`（gitignore） | 调查脚本，见第 7 节 |
+| `4484ced` | `line.ts` 切换到完整条件策略前沿（精确 SuitPlay 算法） |
+| `a8501be` | 快照层：`LineSolverSnapshot`、`snapshot()`/`fromSnapshot()`、`problemToPayload()`/`problemFromPayload()` |
+| `90b61c4` | Worker 端点 `src/solver.worker.ts`；`mulberry32` 抽到 `src/core/rng.ts` |
+| `f191782` | `src/solver-client.ts`：取消即 terminate、迟到结果丢弃、随机题 10 秒墙钟重试 |
+| `6f0db9c` | `src/problem-session.ts`：新题解出前保留当前牌局，取消不动牌局 |
+| `aad539f` | 界面接入 Worker，「取消」按钮只出现在手动出题的遮罩里 |
+| `f4e3326` | `successSet()` 改用前沿策略，与 `probability()`/`openingMoves()` 同源 |
 
-## 3. SuitPlay 口径（已按用户确认实现）
-
-| 情形 | 下一墩领出 | 进手 |
-|---|---|---|
-| 北家赢 | 北家续领 **或** 南家接管 | 都免费 |
-| 南家赢 | 南家领出；也可改让北家领出 | 南家免费；改北家扣 1 |
-| 东西赢 | **交还南家** | 免费 |
-| 东西赢且南家已缺门 | 北家领出 | 扣 1；进手为 0 → **剩余墩全判失** |
-| 轮数 | 打到**较长**那一手出完（短手垫牌） | — |
-| 北家进手 | 0 / 1 / 2 / ∞，**∞ 概率 1/2**，其余各 1/6 | 界面显示 `∞`，输入接受 `∞ / inf / *` |
-
-其他实现要点：
-
-- 分布概率用**空位概率** `C(26-n, 13-j) / C(26,13)`（`line.ts` 的 `layoutWeights`），不是均匀 1/2^k。
-- 防守方**等价牌**上的选择用"划分极小化"（`LineSolver.defenderValue`）：小节点精确枚举，大节点局部搜索，不允许固定出最小牌泄露大牌位置。
-- 每次公开调用分别有 20000 次精确候选和局部试改预算；预算耗尽的节点退回当前最低牌初始划分。
-
-## 4. 验收基准（当前值 vs SuitPlay）
-
-| 牌型 | 目标 | 我们 | SuitPlay | 差 |
-|---|---|---|---|---|
-| `KT83 \| AJ74` | 4 | **52.8261%** | 52.8261% | 0 |
-| `KT83 \| AJ74` | 3 | 100% | 100.0000% | 0 |
-| `AKT82 \| 64` | 4 | 51.6770% | 50.0621% | +1.61 |
-| `AKT82 \| 64` | 3 | 90.3727% | 90.7764% | −0.40 |
-| `AQ86 \| 93` | 2（∞） | 74.3851% | 71.5590% | +2.83 |
-| `AQ86 \| 93` | 3（∞） | 7.9938% | 7.9938% | 0 |
-
-其它硬性验收（用户明确要求）：
-
-- 南家开局 **A 与 4 并列最优**（`KT83|AJ74`：均为 52.83%），`7 = 42.96%`、`J = 50.00%` 必须更低；
-- 界面「题目成功率」= 开局最优手的概率 = 「当前最优」，两者**不允许不一致**；
-- 成功率显示保留两位小数。
-
-复现命令（都已存在）：
-
-```bash
-node node_modules/vite-node/vite-node.mjs debug/wire_check.ts   # KT83
-node node_modules/vite-node/vite-node.mjs debug/aq86.ts         # AQ86
-node node_modules/vite-node/vite-node.mjs debug/akt82.ts        # AKT82
-node node_modules/vite-node/vite-node.mjs debug/kt83_diff.ts    # KT83 成功集合 vs A/B 线
-node node_modules/vite-node/vite-node.mjs debug/kt83_table.ts   # KT83 概率表逐行复现
-```
-
-## 5. 已知问题（按优先级）
-
-1. **残差 0.3–2.83 点**：可枚举节点已做**精确 min over partitions**（最多 64 个划分、每次公开调用另有 20000 次预算），大节点仍是局部爬山；要继续收干净可给大节点加随机重启。
-2. **`successSet` 是出牌时现算**：对局判定/配合背叛没走"出题预加载"。可以仿照 `problem.line` 的做法，在出题时把根节点的成功集合算好。
-3. **性能结构**：`LineSolver` 用字符串 memo key + 每次构造 `Hands` 数组；SuitPlay 用混合进制索引 + 扁平 `[分布][13]` 字节表 + 预算权重表（见第 7 节）。纯提速改造，不动数值。
-4. **测试耗时**：第 4 节六行数值基准和 KT83 首攻排序已进入 `tests/problem.test.ts`；完整测试目前约 100 秒。
-
-## 6. 常用命令
-
-```bash
-npm run dev / start.cmd        # 本地开发（start.cmd 会检查 Node、装依赖、开浏览器）
-npm test                       # vitest，28 个用例
-npm run build                  # tsc -b && vite build（产出 dist/）
-```
-
-深链（复现指定牌型，输入行也会同步）：
+一致性测试（`tests/line-consistency.test.ts`）钉住了这次的修复：
 
 ```
-/?n=AKT82&s=64&entries=inf&target=4&leader=s
+KT83|AJ74 目标 4：根节点 successSet 加权 = probability() = 0.528261
+                  首攻 7 之后 successSet 加权 = openingMoves(7) = 0.423913
 ```
 
-- `n` 北家、`s` 南家；`entries` = `0/1/2/∞|inf`；`target` 留空=自动选最高目标；`leader` = `n|s`。
-
-## 7. SuitPlay 反编译调查结论（`SuitPlay.exe.c`）
-
-已读到的位置：
-
-| 位置 | 内容 |
-|---|---|
-| `97145–97210` | 输入解析：`-` 分隔南北；`0x78`('x') 作为"无名小牌"占位符存入手里 |
-| `FUN_00486768` @96281 | 分析入口：解析→四个 13 元素手牌集合→调引擎 |
-| `FUN_00481988` @91762 | **混合进制索引**：每个未知点数一个数位，位权相乘；总数存**一个字节**，>255 报错 `0xc9` |
-| `FUN_00481d0c` @92058 | 索引 ↔ 逐点数归属 解码器 |
-| `FUN_00481de8` @92115 | 物化 `[分布][13]` 归属表（`DAT_00491250`，步长 13），已知点数整列复制 |
-| `FUN_00481c9c` @92012 | 每点数「组合数 × 概率」预算成权重表，求解时查表 |
-| `FUN_0048774c` @97308 | 14×14 点数比较表（由 `FUN_004876d4` 建立） |
-
-结论：
-
-- **不做等价小牌剪枝**：位权逐点数分配、概率表同形状不同小牌分行，所以它慢（1 分钟）是逐具体分布穷举的必然；
-- 它的快来自**扁平表 + 预算权重表 + 固定步长寻址**，以及**输入层 `x`**（固定点数不占数位）；
-- **容量比我们小**：≤255 分布（我们支持 128，够用）；
-- **还没读**：内层搜索 `FUN_004810c4` @91131 附近有没有置换表——但这对当前 bug 无帮助（我们的偏差来自对冲选择，不是枚举或缓存）。
-
-## 8. 下一步建议
-
-1. `successSet` 预加载到 `Problem`（对局零延迟，纯结构改动）；
-2. 若还想更准：给大节点的爬山加确定性随机重启；
-3. 若还想更快：按第 7 节的扁平表结构重写 `LineSolver` 的内部状态键；
-4. 可选：输入行支持 `Axxx` 这类 `x` 占位（对应 SuitPlay 的用法，直接缩小搜索）。
-
-## 9. 最近提交（时间顺序，摘要）
+验证记录（详细数据见 `docs/superpowers/plans/2026-11-24-cancellable-solver-worker.md` 末尾）：
 
 ```
-ef8a32b  双明手求解器 + 出题器
-9840a39  可玩的对局引擎 + 网页界面
-839e360  界面重做（凸版桥牌专栏风格）
-a90c004  复现输入行 / 并列分支 / PASS 牌 / 动画收敛
-2e89752  收牌时牌入座位的修复（trickLeader）
-9d27e4f  按"这条线能赢哪些分布"配合/背叛（successSet）
-ff26245 / 079a713  SuitPlay 领出/进手模型（line）
-06600f4  dd.ts 与 game.ts 统一到同一套领出规则
-c3faa9f  带预算的对抗选牌 + 题目成功率=开局最优
-6fa8648  增量式局部搜索 + 只对并列节点搜索（当前 HEAD）
+聚焦套件 54 passed（含 game 5 项 91 s）
+构建 ✓ 产出 dist/assets/solver.worker-*.js
+浏览器：?n=KT83&s=AJ74&entries=inf&target=4 -> 4 墩 · 52.83%；新题 -> 随机新局；无控制台报错
 ```
 
-## 10. 提交前检查清单
+### 遗留
 
-- [ ] `npm run build` 通过
-- [ ] `npm test` 21/21
-- [ ] 第 4 节的六行基准没有漂移（改 `line.ts` 时必查）
-- [ ] 界面文案没有新增解释性文字（见 `AGENTS.md`）
+1. `tests/problem.test.ts` 的精确基准（`AQ86|93` 目标 2 等）**单跑超过 30 分钟**，不能放在默认 `npm test` 路径上；用户已决定"跑不完就不跑"（随机出题本身有 10 秒上限）。若要恢复 CI，请拆成环境变量开启的重型套件，不要降低断言强度。
+2. `src/core/belief.ts`（贝叶斯信念模块）与 `tests/belief.test.ts` 目前没有被主流程使用，是那次"混合防守信念"实验的产物；要么接入，要么在下一轮清理时删掉。
+3. `debug/` 下的脚本被 gitignore，其中 `kt83_frontier_diff.ts`、`ui_worker_smoke.py`、`strip_legacy_path.py` 是本次调查的工具。
