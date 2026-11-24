@@ -277,13 +277,24 @@ AKT83|52: 出题 4.6 s  options 0 ms           play#1  98 ms   play#2  2.4 s
 
 ### 遗留：把棋局引擎移入 Worker
 
-**进度（2026-11-24 第三节）**：第 1、2 步已完成并测试通过，界面仍走本地引擎，所以这一步是纯增量、无回归风险。
+**进度（2026-11-24 第三节）**：第 1、2、4 步已完成并测试通过，界面仍走本地引擎，所以这些都是纯增量、无回归风险。
 
 - `src/core/game-host.ts`：`GameHost` + `GameCommand` + `GameViewData`。`GameViewData` 覆盖 UI 需要的一切（手牌、`legalMoves`、`tricks`、`tricksNS`、`northEntries`、`status`、`message`、`deviation`、`bestWinRate`、`measuredRate`、`awaitingClear`、`hasMoreBranches`…），全部可结构化克隆（测试里用 `structuredClone` 校验）。
 - 协议：`game-view`（取当前视图）/`game-command`（`play | clear | undo | restart | branch`）→ 响应 `game-view`；Worker 的 `SolverRegistry.host(solverId)` 惰性创建并以 `solverId` 缓存该局的 `GameHost`。
-- 测试 `tests/game-host.test.ts`：整局驱动（含逐墩收牌、打满整门花色）、`awaitingClear` 期间不提供着法、以及"经 Worker 协议拿到的视图与本地 `GameHost` 一致"。
+- 预热（第 4 步）：`GameHost.prefetch()` 在每次出视图后调用 `options()` + `bestRate()`，把下一次 `play()` 要用的两次求值提前灌进记忆；等价类未到货时跳过（签名会变）。
+- 测试 `tests/game-host.test.ts`（4 项）：整局驱动（含逐墩收牌、打满整门花色）、`awaitingClear` 期间不提供着法、协议视图与本地 `GameHost` 一致、预热不改变视图且 `options()` 命中缓存。
 
-**还差**：第 3 步（`main.ts` 改为命令转发 + 按视图渲染，删除页面里的 `Game`）、第 4 步（每次出完视图后预热当前节点各着法）、第 5 步（等价类改在 Worker 内直接调用）、第 6 步（浏览器整局验收）。第 3 步是风险最大的一步，建议连同 `tests/game*.test.ts` 的调用形态一起改，不要提交中间态。
+**还差**：第 3 步（`main.ts` 改为命令转发 + 按 `GameViewData` 渲染，删除页面里的 `Game` 与 `LineSolver`）、第 5 步（等价类改在 Worker 内直接调用）、第 6 步（浏览器整局验收）。**第 3 步是风险最大的一步，必须与 `tests/game*.test.ts` 的调用形态一起改，不要提交中间态。**
+
+第 3 步清单（按此顺序做，每步都能单独验证）：
+
+1. `ProblemSession` 增 `view()` / `command(cmd)`：转发 `game-view`/`game-command`，把 `GameViewData` 交给 `main.ts`。
+2. `main.ts` 删除 `game: Game` 与 `currentOptions`/`currentMoves`，改为持有 `lastView: GameViewData`；`render()` 只读 `lastView`（手牌、`legalMoves`、`tricks`、`status`、`message`、`deviation`、`bestWinRate`）。
+3. 所有按钮改成 `void send({type:'play'|...})`；`playCard`/收牌/回退/重来/下一分支都走命令。
+4. 「提示」仍需要评分列表：给协议加 `game-options`（返回 `options()` 的数组）或在 `GameViewData` 里按需带上 `optimal` 标记。
+5. 「复现牌型」表单与 `fileReport` 只依赖 `problem`，保持原样。
+6. 测试：`game.test.ts`、`game-collect.test.ts`、`game-history.test.ts`、`game-metric.test.ts` 改为经 `GameHost` 调用（多数断言可直接复用 `GameViewData` 字段）。
+7. 验收：`AKT83|5`、`AKT83|52` 每次点击（含首次到新状态）≤ ~100ms；整局无控制台报错。
 
 **为什么值得做**：`play()` 仍有主线程计算——`successSet(possible, after)`（判断合作/背叛）与 `bestRate()`（判断是否最优）各一次前沿求解，加上 `choiceForDefence()` 里对每个候选牌 × 每个分布调用 `DoubleDummySolver.solve()`。对 128 布局的牌型，**第一次走到新状态**仍要等约 11 秒（同状态重复点击已被记忆覆盖）；终局那次测量最长约 10 秒（期间显示 `—`）。
 
