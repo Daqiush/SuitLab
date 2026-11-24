@@ -647,6 +647,14 @@ body {
   text-align: center;
 }
 
+select.deal-input {
+  appearance: none;
+  padding: 8px 4px;
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
+}
+
 .buttons {
   display: flex;
   gap: 10px;

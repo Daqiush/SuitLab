@@ -1,7 +1,7 @@
 import './style.css';
 import { Card, cardsOf, countOf, hand, handText, labelOf } from './core/cards';
 import { Game, MoveOption } from './core/game';
-import { EAST, NORTH, SEAT_LABELS, SOUTH, WEST } from './core/dd';
+import { EAST, NORTH, SEAT_LABELS, SOUTH, Seat, WEST } from './core/dd';
 import { Problem, formatEntries, parseEntries } from './core/problem';
 import type { ManualSolveInput, SolverRequest, SolverResponse } from './core/solver-protocol';
 import { ProblemSession } from './problem-session';
@@ -35,6 +35,7 @@ const inputNorthEl = $<HTMLInputElement>('input-north');
 const inputSouthEl = $<HTMLInputElement>('input-south');
 const inputEntriesEl = $<HTMLInputElement>('input-entries');
 const inputTargetEl = $<HTMLInputElement>('input-target');
+const inputLeaderEl = $<HTMLSelectElement>('input-leader');
 const cancelEl = $<HTMLButtonElement>('cancel-solve');
 
 let problem: Problem | null = null;
@@ -507,6 +508,7 @@ function syncDealInputs(): void {
   inputSouthEl.value = handText(problem.south);
   inputEntriesEl.value = formatEntries(problem.northEntries);
   inputTargetEl.value = String(problem.target);
+  inputLeaderEl.value = problem.openingLeader === NORTH ? 'n' : 's';
 }
 
 function syncUrl(fixed: boolean): void {
@@ -545,8 +547,7 @@ async function applyFixedDeal(): Promise<void> {
       return;
     }
     const entries = parseEntries(inputEntriesEl.value, 1);
-    const leaderParam = new URLSearchParams(window.location.search).get('leader');
-    const leader = leaderParam === 'n' ? NORTH : leaderParam === 's' ? SOUTH : undefined;
+    const leader: Seat = inputLeaderEl.value === 'n' ? NORTH : SOUTH;
     const targetText = inputTargetEl.value.trim();
     const wantedTarget =
       targetText === '' || /^(auto|自动)$/i.test(targetText)

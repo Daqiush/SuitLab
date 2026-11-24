@@ -219,16 +219,42 @@ export class LineSolver {
     const state = this.initialState();
     const moves: LineMoveValue[] = [];
     const seat = this.openingLeader;
-    const hand = seat === NORTH ? state.north : state.south;
     if (!isNorthSouthSeat(seat)) return moves;
+
+    const rate = (next: LineState): number => this.frontierValue(belief, next) / this.total;
+
+    const hand = seat === NORTH ? state.north : state.south;
     for (const card of cardsOf(hand)) {
-      const value = this.frontierValue(belief, this.push(state, seat, card));
       moves.push({
         card,
         fromNorth: seat === NORTH,
         entryLead: false,
-        probability: value / this.total,
+        probability: rate(this.push(state, seat, card)),
       });
+    }
+
+    // North is on lead: South may take over for free, so South's leads count too.
+    if (seat === NORTH && state.south !== 0) {
+      for (const card of cardsOf(state.south)) {
+        moves.push({
+          card,
+          fromNorth: false,
+          entryLead: false,
+          probability: rate(this.push({ ...state, leader: SOUTH }, SOUTH, card)),
+        });
+      }
+    }
+
+    // South is on lead: North may lead for the price of one entry.
+    if (seat === SOUTH && state.entries > 0 && state.north !== 0) {
+      for (const card of cardsOf(state.north)) {
+        moves.push({
+          card,
+          fromNorth: true,
+          entryLead: true,
+          probability: rate(this.entryLead(state, card)),
+        });
+      }
     }
     return moves;
   }

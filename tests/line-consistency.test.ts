@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
-import { SOUTH } from '../src/core/dd';
+import { NORTH, SOUTH } from '../src/core/dd';
 import { LineSolver, layoutWeights, type LineState } from '../src/core/line';
-import { opponentLayouts } from '../src/core/problem';
+import { opponentLayouts, problemFromHands } from '../src/core/problem';
 
 /**
  * The game judges a move with `successSet`, while the header shows
@@ -46,5 +46,25 @@ describe('line solver consistency', () => {
 
     expect(massOf(wins)).toBeCloseTo(fromOpening!.probability, 10);
     expect(massOf(wins)).toBeCloseTo(0.423913, 5);
+  });
+
+  it('counts a free hand-over when the headline rate is computed', () => {
+    // North is on lead, so South may take over for free: the headline rate must
+    // be the best of *both* hands, not just North's own cards.
+    const problem = problemFromHands(hand('KT83'), hand('AJ74'), Infinity, NORTH, 4);
+    expect(problem).not.toBeNull();
+
+    const asNorth = new LineSolver(
+      problem!.layouts,
+      layoutWeights(hand('KT83'), hand('AJ74'), problem!.layouts),
+      4,
+      Infinity,
+      'low',
+      NORTH,
+    );
+    const bestFromNorth = Math.max(...asNorth.openingMoves().map((move) => move.probability));
+
+    expect(problem!.successRate).toBeCloseTo(bestFromNorth, 10);
+    expect(problem!.successRate).toBeCloseTo(0.528261, 5);
   });
 });
