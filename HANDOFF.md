@@ -248,3 +248,51 @@ KT83|AJ74 目标 4：根节点 successSet 加权 = probability() = 0.528261
    `vite.config.ts` 里已把 `.worktrees/**` 排除出 vitest，否则项目内 worktree 的测试副本会让每个套件跑两遍。
 2. `src/core/belief.ts`（贝叶斯信念模块）与 `tests/belief.test.ts` 目前没有被主流程使用，是那次"混合防守信念"实验的产物；要么接入，要么在下一轮清理时删掉。
 3. `debug/` 下的脚本被 gitignore，其中 `kt83_frontier_diff.ts`、`ui_worker_smoke.py`、`ui_master_smoke.py`、`strip_legacy_path.py` 是本次调查的工具。
+
+## 12. 2026-11-24 第二轮（指标口径 / 等价类 / 性能）
+
+### 已完成
+
+| 提交 | 内容 |
+|---|---|
+| `7821edd` | 「当前最优」= 暴露线在**全部**分布上的全局成功率（已被观察排除的分支按最优继续），因此单调不升、从题目成功率开始 |
+| `8dbdc70` | 指标移入 Worker（`measure-line`/`line-rate`、`solverId` 注册表）；红线与两格同源；东西已出牌不再显示 |
+| `834f84c` | 防守等价类随题下发；`下一分支` 按等价类去重；强制路径改为**可见状态签名**匹配 |
+| `25e9dbc` | 等价类改为 Worker **惰性**计算（出题不再等 5~13 秒） |
+| `a4ec82b` | 等价类到货前「当前最优」显示 `—` |
+| `79f6132` | `options()` 按状态缓存；UI 渲染改用 `legalMoves()`；`play()` 不再枚举全部候选；记忆不再整表清空 |
+
+关键结论：
+
+- 「当前最优」**不能用"开局最优线的逐分布结果"顶替已排除分布**——那条线是加权最优、不是逐分布上界，会让指标回升（用户实测 45.06% → 48.45%）。正确写法是纯粹的 `rateAlongPath`：分母恒为全部分布，排除分支自然按最优继续。
+- 等价类：防守牌按"交换后每个目标的最优线获胜集合都不变"归并；已与 SuitPlay 表对拍（`AKT83|52 → QJ/9/764`、`KT83|AJ74 → Q/9652`）。
+- 记忆必须活到本题结束：原先 `frontierMemo.size > 200_000 → clear()` 让 `AKT83|5`（128 布局）每次点击都从零重算，出题 49 s、点击 48 s。改为"超过 500k 只淘汰最旧 1/10"后，出题 49 s → 14 s。
+
+性能现状（同机，`Game.randomiseTiesByDefault` 关）：
+
+```
+AKT83|5 : 出题 14 s   options 1 ms（缓存）   play#1 113 ms   play#2 11.4 s
+AKT83|52: 出题 4.6 s  options 0 ms           play#1  98 ms   play#2  2.4 s
+```
+
+### 遗留：把棋局引擎移入 Worker
+
+**问题**：`play()` 仍有主线程计算——`successSet(possible, after)`（判断合作/背叛）与 `bestRate()`（判断是否最优）各一次前沿求解，加上 `choiceForDefence()` 里对每个候选牌 × 每个分布调用 `DoubleDummySolver.solve()`。对 128 布局的牌型，**第一次走到新状态**仍要等约 11 秒；同状态重复点击已被记忆覆盖。
+
+**目标**：点击永不等待；Worker 在玩家思考时预热下一状态。
+
+**设计**（不需要改判分逻辑，只搬执行位置）：
+
+1. `solver-protocol.ts` 新增命令/响应：
+   - 请求：`{ type: 'game-new', problem }`、`{ type: 'game-command', command }`（`play | clear | undo | restart | branch | remeasure`）；
+   - 响应：`{ type: 'game-view', view }`，其中 `view` 是可结构化克隆的展示数据（南北手牌、`legalMoves()`、`tricks`、`tricksNS`、`northEntries`、`status`、`message`、`deviation`、`measuredRate`、可选 `history`）。
+2. Worker 侧持有唯一 `Game` 实例与预热好的 `LineSolver`（现在页面里的那份 `LineSolver.fromSnapshot` 可以不再实例化，省一份记忆）。
+3. `main.ts` 变成"输入转发 + 渲染"：所有按钮走 `session.command(...)`，收到 `game-view` 后 `render(view)`；本地不再有 `Game`。
+4. 预热：Worker 在每次 `game-view` 之后，对当前节点的每个合法着法算一次 `bestRate`/`successSet`（本来就都在它的记忆里），玩家点击时命中记忆即可瞬时返回。
+5. 等价类仍然惰性计算，但改为在 Worker 内部直接调用，不再走协议。
+6. 需要保持的行为：一墩打完点击收牌、`回退一张牌`、`下一分支`（并列分支顺序不变）、失败只在打完所有墩后给结论、`AGENTS.md` 的文案规则。
+
+**验收**：`AKT83|5` 与 `AKT83|52` 的每次点击（含第一次到新状态）都在约 100 ms 内返回；`tests/game*.test.ts` 迁到"命令 → 视图"的调用形态后仍全绿；浏览器走完一整局无控制台报错。
+
+**风险**：`Game` 的 `history`/快照要跨线程保持；`Math.random()` 的并列分支随机化会改成 Worker 内随机（沿用现有 seed 策略即可）；`game.test.ts` 等 5 个测试文件需要改调用形态。
+
