@@ -375,7 +375,7 @@ export class Game {
    * decision (see `optionsCache`) and the UI reads `legalMoves()` for rendering.
    */
   options(): MoveOption[] {
-    if (!this.northSouthToPlay) return [];
+    if (!this.northSouthToPlay || this.awaitingClear) return [];
     const key = `${this.beliefVersion}|${this.nodeSignature()}`;
     if (this.optionsCache !== null && this.optionsCache.key === key) {
       return this.optionsCache.value;
@@ -429,7 +429,7 @@ export class Game {
    * this is what the UI renders, so a click never waits for the solver.
    */
   legalMoves(): { fromNorth: boolean; card: Card; entryLead: boolean }[] {
-    if (!this.northSouthToPlay) return [];
+    if (!this.northSouthToPlay || this.awaitingClear) return [];
     const seat = this.currentSeat;
     const moves: { fromNorth: boolean; card: Card; entryLead: boolean }[] = [];
     for (const card of cardsOf(seat === NORTH ? this.north : this.south)) {
@@ -479,7 +479,7 @@ export class Game {
   }
 
   play(fromNorth: boolean, card: Card): void {
-    if (this.status !== 'playing') return;
+    if (this.status !== 'playing' || this.awaitingClear) return;
     const seat = this.currentSeat;
     const hand = fromNorth ? this.north : this.south;
     if (!isNorthSouthSeat(seat) || (hand & (1 << card)) === 0) {
@@ -949,7 +949,9 @@ export class Game {
     if (!this.awaitingClear) return false;
     this.awaitingClear = false;
     this.trick = [];
-    this.advance();
+    // Collecting the last trick is what settles the deal.
+    this.checkFinished();
+    if (this.status === 'playing') this.advance();
     return true;
   }
 
@@ -996,18 +998,9 @@ export class Game {
     } else {
       this.leader = SOUTH;
     }
-    // Keep the finished trick on the table; the deal only ends here when the
-    // suit is exhausted, otherwise the player collects it with a click.
-    if (this.north === 0 && this.south === 0) {
-      this.trick = [];
-      this.checkFinished();
-      return;
-    }
-    if (this.tricksNS >= this.problem.target) {
-      this.trick = [];
-      this.checkFinished();
-      return;
-    }
+    // Keep the finished trick on the table — including the last one, whether it
+    // reached the target or exhausted the suit. The verdict (and the next lead)
+    // only happens when the player collects it.
     this.awaitingClear = true;
   }
 

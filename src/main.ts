@@ -470,7 +470,9 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
 let rateRequest = 0;
 
 async function refreshRate(): Promise<void> {
-  if (!game || !problem || game.status !== 'playing') return;
+  // Measured even after the last card: the exposed line's rate stays meaningful
+  // and the final verdict quotes it.
+  if (!game || !problem) return;
   const token = ++rateRequest;
   const rate = await session.measureLine(game.exposedSteps(), game.consistentLayouts());
   if (token !== rateRequest || !game || rate === null) return;
