@@ -63,6 +63,8 @@ export interface GameView {
   awaitingClear: boolean;
   /** Set when the player left the best line (rate vs best rate). */
   deviation: { rate: number; bestRate: number } | null;
+  /** Completed tricks, oldest first. */
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
 }
 
 interface MoveContext {
@@ -92,6 +94,7 @@ interface GameSnapshot {
   deviation: { rate: number; bestRate: number } | null;
   awaitingClear: boolean;
   trickLeader: Seat;
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
   branchPlan: number[];
   branchChoices: number[];
   tieCursor: number;
@@ -140,6 +143,9 @@ export class Game {
   /** Position before each North/South card, so 回退一张牌 can step back. */
   private history: GameSnapshot[] = [];
 
+  /** Completed tricks, in order (leader plus the four cards actually played). */
+  tricks: { leader: Seat; cards: (Card | null)[] }[] = [];
+
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
    * distribution) has several equally good choices, one is picked at random
@@ -182,6 +188,7 @@ export class Game {
     this.deviation = null;
     this.awaitingClear = false;
     this.trickLeader = this.problem.openingLeader;
+    this.tricks = [];
     this.branchPlan = [...plan];
     this.branchChoices = [];
     this.tieCursor = 0;
@@ -216,6 +223,7 @@ export class Game {
       deviation: this.deviation ? { ...this.deviation } : null,
       awaitingClear: this.awaitingClear,
       trickLeader: this.trickLeader,
+      tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
       branchPlan: [...this.branchPlan],
       branchChoices: [...this.branchChoices],
       tieCursor: this.tieCursor,
@@ -240,6 +248,7 @@ export class Game {
     this.deviation = snapshot.deviation ? { ...snapshot.deviation } : null;
     this.awaitingClear = snapshot.awaitingClear;
     this.trickLeader = snapshot.trickLeader;
+    this.tricks = snapshot.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] }));
     this.branchPlan = [...snapshot.branchPlan];
     this.branchChoices = [...snapshot.branchChoices];
     this.tieCursor = snapshot.tieCursor;
@@ -505,6 +514,7 @@ export class Game {
       bestWinRate,
       awaitingClear: this.awaitingClear,
       deviation: this.deviation,
+      tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
     };
   }
 
@@ -758,6 +768,7 @@ export class Game {
     }
     if (winIndex < 0) return;
     const winner = ((this.leader + winIndex) % 4) as Seat;
+    this.tricks.push({ leader: this.leader, cards: [...this.trick] });
     if (isNorthSouthSeat(winner)) this.tricksNS++;
     this.tricksPlayed++;
 

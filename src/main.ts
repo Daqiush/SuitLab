@@ -36,6 +36,7 @@ const inputSouthEl = $<HTMLInputElement>('input-south');
 const inputEntriesEl = $<HTMLInputElement>('input-entries');
 const inputTargetEl = $<HTMLInputElement>('input-target');
 const inputLeaderEl = $<HTMLSelectElement>('input-leader');
+const historyEl = $('history');
 const cancelEl = $<HTMLButtonElement>('cancel-solve');
 
 let problem: Problem | null = null;
@@ -94,10 +95,11 @@ const session = new ProblemSession(solverClient, {
   onError: (error) => fileReport('后台求解失败', error),
 });
 
-/** Which of the two spoiler statistics the player wants to see. */
+/** Which optional panels the player wants to see. */
 interface StatVisibility {
   rate: boolean;
   best: boolean;
+  history: boolean;
 }
 
 const STAT_VISIBILITY_KEY = 'suitlab.statVisibility';
@@ -107,12 +109,16 @@ function loadStatVisibility(): StatVisibility {
     const raw = localStorage.getItem(STAT_VISIBILITY_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StatVisibility>;
-      return { rate: parsed.rate !== false, best: parsed.best !== false };
+      return {
+        rate: parsed.rate !== false,
+        best: parsed.best !== false,
+        history: parsed.history === true,
+      };
     }
   } catch {
     /* ignore unreadable storage */
   }
-  return { rate: true, best: true };
+  return { rate: true, best: true, history: false };
 }
 
 let statVisibility = loadStatVisibility();
@@ -374,6 +380,35 @@ function renderMasthead(): void {
   dealKindEl.textContent = `${problem.target} 墩${rate}`;
 }
 
+/** Optional panel: the tricks already played, oldest first. */
+function renderHistory(): void {
+  if (!game) return;
+  historyEl.classList.toggle('hidden', !statVisibility.history);
+  if (!statVisibility.history) return;
+
+  const seats = ['南', '西', '北', '东'] as const;
+  historyEl.replaceChildren(
+    ...game.view().tricks.map((trick, index) => {
+      const row = document.createElement('div');
+      row.className = 'history-trick';
+      const label = document.createElement('span');
+      label.className = 'k';
+      label.textContent = String(index + 1);
+      const cards = document.createElement('span');
+      cards.className = 'v';
+      cards.textContent = trick.cards
+        .map((card, slot) => {
+          if (card === null) return '—';
+          const seat = (trick.leader + slot) % 4;
+          return `${seats[seat]}${handText(1 << card)}`;
+        })
+        .join(' ');
+      row.append(label, cards);
+      return row;
+    }),
+  );
+}
+
 function render(): void {
   if (!problem || !game) return;
 
@@ -391,6 +426,7 @@ function render(): void {
   renderDefender('west', game.westPlayed, westEl);
   renderDefender('east', game.eastPlayed, eastEl);
   renderTrick();
+  renderHistory();
   renderMessage();
   branchEl.classList.toggle(
     'hidden',
@@ -437,6 +473,7 @@ function syncStatToggles(): void {
   const pairs: [string, boolean][] = [
     ['toggle-rate', statVisibility.rate],
     ['toggle-best', statVisibility.best],
+    ['toggle-history', statVisibility.history],
   ];
   for (const [id, on] of pairs) {
     const el = $(id) as HTMLButtonElement;
@@ -704,6 +741,9 @@ $('toggle-rate').addEventListener('click', () => {
 });
 $('toggle-best').addEventListener('click', () => {
   setStatVisibility({ ...statVisibility, best: !statVisibility.best });
+});
+$('toggle-history').addEventListener('click', () => {
+  setStatVisibility({ ...statVisibility, history: !statVisibility.history });
 });
 $('report-close').addEventListener('click', () => reportEl.classList.add('hidden'));
 cancelEl.addEventListener('click', () => session.cancel());

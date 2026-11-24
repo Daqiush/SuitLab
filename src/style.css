@@ -716,6 +716,33 @@ a.primary:hover {
   align-self: center;
 }
 
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 0 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--ink-soft);
+}
+
+.history-trick {
+  display: flex;
+  gap: 10px;
+}
+
+.history-trick .k {
+  width: 16px;
+  text-align: right;
+  color: var(--ink-soft);
+}
+
+.history-trick .v {
+  color: var(--ink);
+}
+
 .toggles {
   display: flex;
   align-items: center;
