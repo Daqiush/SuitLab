@@ -529,13 +529,13 @@ export class Game {
       if (losers.length > 0) {
         this.refutation = losers[Math.floor(Math.random() * losers.length)];
       } else {
-        const fallback = this.losingLayoutFor(
-          fromNorth,
-          entryLead,
-          freeLeadFromSouth,
-          card,
-          this.possible,
-        );
+        // Cooperative play narrows `possible` to the layouts this line wins, so
+        // the layout that punishes a late slip may already be gone from it. The
+        // legality-only set still holds it, and punishing there is what makes a
+        // slip visible instead of silently cooperating.
+        const fallback =
+          this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.possible) ??
+          this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.consistent);
         if (fallback != null) this.refutation = fallback;
       }
     } else {
