@@ -442,10 +442,9 @@ function render(): void {
   renderTrick();
   renderHistory();
   renderMessage();
-  branchEl.classList.toggle(
-    'hidden',
-    !(game.status !== 'playing' && game.hasMoreBranches()),
-  );
+  // Always available: the player may jump to the next branch at any point, and
+  // the click reports when there is none left.
+  branchEl.classList.remove('hidden');
   dealAnimating = false;
 }
 
@@ -763,6 +762,7 @@ $('branch').addEventListener('click', () => {
     dealAnimating = true;
     resetTrickAnimation();
     render();
+    void refreshRate();
   } else {
     messageEl.textContent = '没有更多分支了。';
   }
