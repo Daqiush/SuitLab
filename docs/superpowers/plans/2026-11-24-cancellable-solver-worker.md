@@ -18,11 +18,11 @@
 - Create: `src/core/solver-protocol.ts`
 - Create: `tests/solver-protocol.test.ts`
 
-- [ ] **Step 1: Write failing tests for manual, random, cancel, completed, timed-out, cancelled, and failed message shapes.**
-- [ ] **Step 2: Run `npm test -- tests/solver-protocol.test.ts` and verify the missing module failure.**
-- [ ] **Step 3: Implement discriminated unions, request IDs, `ManualSolveInput`, and a `ProblemPayload` that excludes class instances.**
-- [ ] **Step 4: Run the focused test and verify green.**
-- [ ] **Step 5: Commit the protocol.**
+- [x] **Step 1: Write failing tests for manual, random, cancel, completed, timed-out, cancelled, and failed message shapes.**
+- [x] **Step 2: Run `npm test -- tests/solver-protocol.test.ts` and verify the missing module failure.**
+- [x] **Step 3: Implement discriminated unions, request IDs, `ManualSolveInput`, and a `ProblemPayload` that excludes class instances.**
+- [x] **Step 4: Run the focused test and verify green.**
+- [x] **Step 5: Commit the protocol.**
 
 ### Task 2: Snapshot and restore `LineSolver`
 
