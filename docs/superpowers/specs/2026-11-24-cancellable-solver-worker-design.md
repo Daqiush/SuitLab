@@ -49,7 +49,9 @@ The 10-second limit is wall-clock behavior requested by the user. Tests use an i
 
 ## Boundaries
 
-The worker protocol transports serializable problem data, not class instances. The main thread reconstructs `Game` and any required solver adapter from the completed data. Solver memo tables remain worker-local and are released when the worker is terminated.
+The worker protocol transports serializable problem data, not class instances. Because `Problem.line` is a pre-warmed `LineSolver` used during later play, the worker also returns a structured-clone-safe solver snapshot containing the exact memoized frontiers needed by that problem. The main thread restores a `LineSolver` from this snapshot before constructing `Game`; it must not repeat the root search.
+
+The snapshot uses plain records, arrays, maps, and typed arrays only. Worker-only temporary state is released when the worker is terminated. Snapshot round-trip tests must prove that headline probability, opening moves, and a representative continuation query match the original solver.
 
 ## Tests
 
