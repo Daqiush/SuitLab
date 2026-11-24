@@ -284,6 +284,7 @@ function renderStats(): void {
   const stats: { key: string; value: string; unit?: string; accent?: boolean; done?: boolean }[] = [
     { key: '目标', value: `≥ ${view.target}`, unit: '墩', accent: true },
     { key: '北家进手', value: formatEntries(view.northEntries) },
+    { key: '南家进手', value: formatEntries(Number.POSITIVE_INFINITY) },
     { key: '已得', value: `${view.tricksNS}`, unit: `/ ${problem.roundLimit} 墩`, done: view.tricksNS > 0 },
   ];
 
