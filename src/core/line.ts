@@ -12,6 +12,14 @@
  */
 
 import { Card, cardsOf, countOf } from './cards';
+import {
+  INACTIVE_OUTCOME,
+  adversarialMerge,
+  pruneFrontier,
+  scoreTarget,
+  unionFrontiers,
+  type StrategyEval,
+} from './frontier';
 import { nextLead, resolveTrick } from './rules';
 import {
   DoubleDummySolver,
@@ -87,6 +95,7 @@ export class LineSolver {
   private readonly memo = new Map<string, number>();
   private readonly weights: number[];
   private readonly total: number;
+  private readonly frontierMemo = new Map<string, StrategyEval[]>();
 
   constructor(
     private readonly layouts: readonly Hands[],
@@ -121,20 +130,18 @@ export class LineSolver {
 
   probability(): number {
     if (this.total === 0) return 0;
-    this.resetBudgets();
     const belief = this.layouts.map((_, i) => i);
-    const value = this.search(belief, this.initialState());
+    const value = this.frontierValue(belief, this.initialState());
     return value / this.total;
   }
 
   /** Honest success probability from a belief set and a position (game hook). */
   probabilityFor(belief: readonly number[], state: LineState): number {
     if (belief.length === 0) return 0;
-    this.resetBudgets();
     const list = belief.slice();
     const total = this.weightOf(list);
     if (total === 0) return 0;
-    return this.search(list, state) / total;
+    return this.frontierValue(list, state) / total;
   }
 
   /**
@@ -233,7 +240,7 @@ export class LineSolver {
     const hand = seat === NORTH ? state.north : state.south;
     if (!isNorthSouthSeat(seat)) return moves;
     for (const card of cardsOf(hand)) {
-      const value = this.search(belief, this.push(state, seat, card));
+      const value = this.frontierValue(belief, this.push(state, seat, card));
       moves.push({
         card,
         fromNorth: seat === NORTH,
@@ -266,6 +273,109 @@ export class LineSolver {
   private resetBudgets(): void {
     this.localSearchBudget = this.exactBudget;
     this.exactPartitionBudget = this.exactBudget;
+  }
+
+  private frontierValue(belief: number[], state: LineState): number {
+    const frontier = this.frontierSearch(belief, state);
+    let best = 0;
+    for (const evaluation of frontier) {
+      best = Math.max(best, scoreTarget(evaluation, this.weights, 1));
+    }
+    return best;
+  }
+
+  private frontierSearch(belief: number[], state: LineState): StrategyEval[] {
+    if (belief.length === 0) return [];
+    if (state.tricksNS >= this.target) return [this.terminalEvaluation(belief, 1)];
+    if (state.stuck) return [this.terminalEvaluation(belief, 0)];
+    if (state.trick.length === 4) return this.frontierSearch(belief, this.finishTrick(state));
+    if (state.trick.length === 0 && state.south === 0 && state.north === 0) {
+      return [this.terminalEvaluation(belief, 0)];
+    }
+
+    const normalised = this.normaliseLead(state);
+    const key = `f${this.key(belief, normalised)}`;
+    const cached = this.frontierMemo.get(key);
+    if (cached) return cached;
+
+    const seat = ((normalised.leader + normalised.trick.length) % 4) as Seat;
+    const result = isNorthSouthSeat(seat)
+      ? this.frontierNorthSouth(belief, normalised, seat)
+      : this.frontierDefender(belief, normalised, seat);
+
+    if (this.frontierMemo.size > 200_000) this.frontierMemo.clear();
+    this.frontierMemo.set(key, result);
+    return result;
+  }
+
+  private terminalEvaluation(belief: readonly number[], outcome: 0 | 1): StrategyEval {
+    const outcomes = new Int8Array(this.layouts.length);
+    outcomes.fill(INACTIVE_OUTCOME);
+    for (const index of belief) outcomes[index] = outcome;
+    return { outcomes, constraint: '' };
+  }
+
+  private frontierNorthSouth(belief: number[], state: LineState, seat: Seat): StrategyEval[] {
+    const alternatives: StrategyEval[][] = [];
+    const hand = seat === NORTH ? state.north : state.south;
+    if (hand === 0) alternatives.push(this.frontierSearch(belief, this.push(state, seat, null)));
+    else {
+      for (const card of cardsOf(hand)) {
+        alternatives.push(this.frontierSearch(belief, this.push(state, seat, card)));
+      }
+    }
+
+    if (state.trick.length === 0 && state.leader === SOUTH && state.entries > 0 && state.north !== 0) {
+      for (const card of cardsOf(state.north)) {
+        alternatives.push(this.frontierSearch(belief, this.entryLead(state, card)));
+      }
+    }
+    if (state.trick.length === 0 && state.leader === NORTH && state.south !== 0) {
+      for (const card of cardsOf(state.south)) {
+        alternatives.push(
+          this.frontierSearch(belief, this.push({ ...state, leader: SOUTH }, SOUTH, card)),
+        );
+      }
+    }
+    return unionFrontiers(...alternatives);
+  }
+
+  private frontierDefender(belief: number[], state: LineState, seat: Seat): StrategyEval[] {
+    const observations = new Map<string, { card: Card | null; belief: number[] }>();
+    for (const index of belief) {
+      const hand = this.handsFor(index, state)[seat];
+      const cards: (Card | null)[] = hand === 0 ? [null] : cardsOf(hand);
+      for (const card of cards) {
+        const key = card === null ? 'x' : card.toString(36);
+        const observation = observations.get(key);
+        if (observation) observation.belief.push(index);
+        else observations.set(key, { card, belief: [index] });
+      }
+    }
+
+    const ordered = [...observations.values()].sort(
+      (left, right) => (left.card ?? -1) - (right.card ?? -1),
+    );
+    let policies: StrategyEval[] = [];
+    for (const observation of ordered) {
+      const branch = this.frontierSearch(
+        observation.belief,
+        this.push(state, seat, observation.card),
+      );
+      if (policies.length === 0) {
+        policies = branch;
+        continue;
+      }
+
+      const combined: StrategyEval[] = [];
+      for (const policy of policies) {
+        for (const continuation of branch) {
+          combined.push(adversarialMerge(policy, continuation, ''));
+        }
+      }
+      policies = pruneFrontier(combined);
+    }
+    return policies;
   }
 
   private search(belief: number[], state: LineState): number {

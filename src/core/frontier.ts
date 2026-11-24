@@ -6,7 +6,7 @@ export interface StrategyEval {
 }
 
 export function evaluationKey(evaluation: StrategyEval): string {
-  return `${evaluation.constraint}|${Array.from(evaluation.outcomes).join(',')}`;
+  return Array.from(evaluation.outcomes).join(',');
 }
 
 function hasSameDomain(left: Int8Array, right: Int8Array): boolean {

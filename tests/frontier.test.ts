@@ -23,6 +23,13 @@ describe('strategy frontier primitives', () => {
     expect(evaluationKey(first)).toBe(evaluationKey(duplicate));
   });
 
+  it('collapses equal outcomes from different policy labels', () => {
+    const finesse = evaluation([4, 3], 'finesse');
+    const drop = evaluation([4, 3], 'drop');
+
+    expect(pruneFrontier([finesse, drop])).toEqual([finesse]);
+  });
+
   it('removes a strictly dominated result vector', () => {
     const better = evaluation([4, 3]);
     const worse = evaluation([3, 3]);

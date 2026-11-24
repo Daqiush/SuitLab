@@ -86,9 +86,9 @@ For the actual public node and actual defender holding, return every card that o
 ## Acceptance tests
 
 - `AKT82 | 64`, target 4: `50.0621%`.
-- `AKT82 | 64`, target 3: `90.3727%`.
+- `AKT82 | 64`, target 3: `90.7764%`.
 - `AT98 | K432`, target 4: `9.0435%`.
-- `KT83 | AJ74`, target 4 opening values: A/4 `52.8261%`, 7 `42.9565%`, J `50%`.
+- `KT83 | AJ74`, target 4 opening values: A/4 `52.8261%`, 7 `42.3913%`, J `50%`. The previous `42.9565%` combined incompatible success sets.
 - `AQJT987 | 65`, zero North entries: East's `K2` duck remains eligible although taking the king is double-dummy superior.
 - Runtime `QJ` support samples Q/J equally; `QJ9` may exclude 9.
 - Existing problem-generation and game tests remain green.

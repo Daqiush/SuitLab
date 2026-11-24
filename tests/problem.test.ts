@@ -16,7 +16,7 @@ describe('problem generation', () => {
     ['KT83', 'AJ74', 4, 0.528261],
     ['KT83', 'AJ74', 3, 1],
     ['AKT82', '64', 4, 0.500621],
-    ['AKT82', '64', 3, 0.903727],
+    ['AKT82', '64', 3, 0.907764],
     ['AQ86', '93', 2, 0.743851],
     ['AQ86', '93', 3, 0.079938],
   ])('keeps the accepted benchmark for %s opposite %s, target %i', (north, south, target, rate) => {
@@ -39,7 +39,7 @@ describe('problem generation', () => {
       moves.find((move) => !move.fromNorth && move.card === card)?.probability;
     expect(southRate(12)).toBeCloseTo(0.528261, 5); // A
     expect(southRate(2)).toBeCloseTo(0.528261, 5); // 4
-    expect(southRate(5)).toBeCloseTo(0.429565, 5); // 7
+    expect(southRate(5)).toBeCloseTo(0.423913, 5); // 7
     expect(southRate(9)).toBeCloseTo(0.5, 5); // J
   });
 
