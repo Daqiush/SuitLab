@@ -37,6 +37,26 @@ export interface ComparatorOptions {
   target: number;
   northEntries?: number;
   leader?: Seat;
+  /**
+   * Evaluate from an already-played prefix instead of a fresh deal. Everything
+   * the defence has already shown is fixed here, so a pinned layout cannot
+   * "rewrite" earlier cards.
+   */
+  from?: RouteStart;
+}
+
+/** A position to start from: remaining cards plus the whole public prefix. */
+export interface RouteStart {
+  hands: number[];
+  leader: Seat;
+  tricksNS: number;
+  entries: number;
+  /** Cards already played, in order (defaults to empty). */
+  played?: number[];
+  /** Completed tricks, with nulls where a seat discarded (defaults to empty). */
+  tricks?: { leader: Seat; cards: (Card | null)[] }[];
+  /** The trick in progress, if the prefix ends mid-trick (defaults to empty). */
+  trick?: (Card | null)[];
 }
 
 export interface RouteValue {
@@ -124,21 +144,38 @@ function search(pos: Position, plan: Plan, memo: Map<string, number>): number {
   return result;
 }
 
-/** Worst defensive continuation for one layout under one complete plan. */
+/**
+ * Worst defensive continuation for one layout under one complete plan.
+ *
+ * Without `options.from` this starts from the opening lead. With it, the search
+ * continues from an already-played public prefix — the caller fixes everything
+ * the defence has shown, and the pinned layout only has to be legal there.
+ */
 export function routeValue(
   hands: number[],
   plan: Plan,
   options: ComparatorOptions,
 ): RouteValue {
-  const start: Position = {
-    hands: [...hands],
-    leader: options.leader ?? SOUTH,
-    trick: [],
-    tricksNS: 0,
-    entries: options.northEntries ?? Number.POSITIVE_INFINITY,
-    played: [],
-    tricks: [],
-  };
+  const from = options.from;
+  const start: Position = from
+    ? {
+        hands: [...from.hands],
+        leader: from.leader,
+        trick: [...(from.trick ?? [])],
+        tricksNS: from.tricksNS,
+        entries: from.entries,
+        played: [...(from.played ?? [])],
+        tricks: (from.tricks ?? []).map((t) => ({ leader: t.leader, cards: [...t.cards] })),
+      }
+    : {
+        hands: [...hands],
+        leader: options.leader ?? SOUTH,
+        trick: [],
+        tricksNS: 0,
+        entries: options.northEntries ?? Number.POSITIVE_INFINITY,
+        played: [],
+        tricks: [],
+      };
   const tricks = search(start, plan, new Map());
   return { tricks, reached: tricks >= options.target };
 }

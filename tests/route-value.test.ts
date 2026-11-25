@@ -161,5 +161,38 @@ describe('route value', () => {
     //    top" (that makes 3), but "finesse the ten to drive out the nine, then
     //    the king drops the queen".
     expect(line.successSet([idx], stateAfterAce)).toContain(idx);
+
+    // 3) The comparator evaluates a *fixed* plan from an already-played prefix:
+    //    "cash from the top" holds to 3, while leading the ten first makes 4.
+    const prefix = {
+      hands: [0, hand('Q76'), hand('KT83'), hand('942')],
+      leader: SOUTH,
+      tricksNS: 0,
+      entries: Number.POSITIVE_INFINITY,
+      played: [3, 9, ACE], // ♠5 ♠J ♠A
+      tricks: [],
+      trick: [3, 9, ACE],
+    };
+    const order = (plan: number[]) => ({
+      lead: (view: PublicView, leader: number): { fromNorth: boolean; card: Card } => {
+        const handMask = leader === NORTH ? view.north : view.south;
+        for (const c of plan) {
+          if ((handMask & (1 << c)) !== 0) return { fromNorth: leader === NORTH, card: c as Card };
+        }
+        return { fromNorth: leader === NORTH, card: highestOf(handMask) };
+      },
+      follow: (view: PublicView, seat: number): Card | null => {
+        const handMask = seat === NORTH ? view.north : view.south;
+        if (handMask === 0) return null;
+        for (const c of plan) if ((handMask & (1 << c)) !== 0) return c as Card;
+        return highestOf(handMask);
+      },
+    });
+
+    const cashTop = order([11, 8, 6, 1]); // K, T, 8, 3
+    // From this prefix the fixed plan cashes out to 4: East only holds three
+    // cards, so the nine is squeezed onto trick 3 (which West's queen wins
+    // anyway) and North's eight takes trick 4.
+    expect(routeValue([], cashTop, { target: 4, from: prefix }).tricks).toBe(4);
   });
 });
