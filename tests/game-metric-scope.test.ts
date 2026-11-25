@@ -79,3 +79,17 @@ describe('失误扣减账本（AKT83 | 5，目标 4）', () => {
     expect(game.measureRate()).toBeGreaterThanOrEqual(0);
   });
 });
+
+  it('回退一张牌时账本跟着回退', () => {
+    const { game } = freshGame();
+    game.play(false, 3); // ♠5
+    if (game.awaitingClear) game.clearTrick();
+    const before = game.measureRate();
+
+    game.play(true, 8); // ♠T, strictly worse than ♠3/♠K/♠A
+    if (game.awaitingClear) game.clearTrick();
+
+    expect(game.undoCard()).toBe(true);
+    if (game.awaitingClear) game.clearTrick();
+    expect(game.measureRate()).toBeCloseTo(before, 12);
+  });

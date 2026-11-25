@@ -96,6 +96,7 @@ interface GameSnapshot {
   trickLeader: Seat;
   tricks: { leader: Seat; cards: (Card | null)[] }[];
   measuredRate: number | null;
+  ledger: number | null;
   branchPlan: number[];
   branchChoices: number[];
   tieCursor: number;
@@ -259,6 +260,7 @@ export class Game {
       trickLeader: this.trickLeader,
       tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
       measuredRate: this.measuredRate,
+      ledger: this.ledger,
       branchPlan: [...this.branchPlan],
       branchChoices: [...this.branchChoices],
       tieCursor: this.tieCursor,
@@ -286,6 +288,7 @@ export class Game {
     this.trickLeader = snapshot.trickLeader;
     this.tricks = snapshot.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] }));
     this.measuredRate = snapshot.measuredRate;
+    this.ledger = snapshot.ledger;
     this.bestRateCache = null;
     this.branchPlan = [...snapshot.branchPlan];
     this.branchChoices = [...snapshot.branchChoices];
