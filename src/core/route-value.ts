@@ -82,7 +82,12 @@ function search(pos: Position, plan: Plan, memo: Map<string, number>): number {
   }
 
   const seat = ((pos.leader + pos.trick.length) % 4) as Seat;
-  const key = `${pos.hands.join(',')}|${pos.leader}|${pos.trick.join(',')}|${pos.tricksNS}|${pos.entries}`;
+  // The plan may read the full observable history (`played` order and completed
+  // tricks with their voids), so the memo key must capture it: two different
+  // histories reaching the same remaining cards are different decisions.
+  const key =
+    `${pos.hands.join(',')}|${pos.leader}|${pos.trick.join(',')}|${pos.tricksNS}|${pos.entries}` +
+    `|${pos.played.join(',')}|${pos.tricks.map((t) => `${t.leader}:${t.cards.join(',')}`).join(';')}`;
   const cached = memo.get(key);
   if (cached !== undefined) return cached;
 
