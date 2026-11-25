@@ -1,0 +1,312 @@
+/**
+ * Plan extractor (HANDOFF §13.29–13.31).
+ *
+ * Searches the *observable* game tree and returns a complete conditional route:
+ * a `Plan` whose action table is keyed by the public view. Declarer nodes keep a
+ * whole non-dominated frontier of `{outcomes, route}` entries (never a local
+ * argmax); defender nodes combine the sub-frontiers of every card the defence
+ * could show and take the worse outcome per layout. Only the root scores by the
+ * original weights.
+ */
+
+import { cardsOf, type Card } from './cards';
+import { NORTH, SOUTH, type Seat } from './dd';
+import { nextLead, resolveTrick } from './rules';
+import type { Plan, PublicView } from './route-value';
+
+export interface ExtractLayout {
+  hands: number[]; // [South, West, North, East]
+  weight: number;
+}
+
+export interface ExtractStart {
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  entries: number;
+  played: number[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
+}
+
+export interface ExtractInput {
+  layouts: ExtractLayout[];
+  start: ExtractStart;
+  target: number;
+}
+
+interface Action {
+  fromNorth: boolean;
+  card: Card;
+}
+
+interface Entry {
+  outcomes: Int8Array; // per layout: 1 reach, 0 miss, -1 inactive
+  route: Map<string, Action>;
+}
+
+export interface ExtractResult {
+  plan: Plan;
+  /** Weighted success over `layouts`. */
+  score: number;
+  /** Reached flag per input layout. */
+  reached: boolean[];
+}
+
+interface Node {
+  hands: (number[] | null)[]; // per layout: [S, W, N, E], null once eliminated
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  entries: number;
+  played: number[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
+}
+
+const isDeclarer = (seat: Seat): boolean => seat === NORTH || seat === SOUTH;
+const seatAt = (leader: Seat, offset: number): Seat => ((leader + offset) % 4) as Seat;
+
+/** Public, layout-independent key of a decision — shared by the search and the replay. */
+function keyOfView(v: {
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  entries: number;
+  north: number;
+  south: number;
+  played: number[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
+}): string {
+  const trick = v.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
+  const tricks = v.tricks
+    .map((t) => `${t.leader}:${t.cards.map((c) => (c === null ? 'x' : c)).join(',')}`)
+    .join(';');
+  return `${v.leader}|${trick}|${v.tricksNS}|${v.entries}|${v.north}|${v.south}|${v.played.join(',')}|${tricks}`;
+}
+
+function viewKey(node: Node): string {
+  const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];
+  return keyOfView({
+    leader: node.leader,
+    trick: node.trick,
+    tricksNS: node.tricksNS,
+    entries: node.entries,
+    north: alive[NORTH],
+    south: alive[SOUTH],
+    played: node.played,
+    tricks: node.tricks,
+  });
+}
+
+function publicView(node: Node): PublicView {
+  const alive = node.hands.find((h) => h !== null)!;
+  return {
+    leader: node.leader,
+    trick: [...node.trick],
+    tricksNS: node.tricksNS,
+    north: alive[NORTH],
+    south: alive[SOUTH],
+    entries: node.entries,
+    played: [...node.played],
+    tricks: node.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
+  };
+}
+
+function aliveLayouts(node: Node): number[] {
+  const out: number[] = [];
+  node.hands.forEach((h, i) => {
+    if (h !== null) out.push(i);
+  });
+  return out;
+}
+
+/** Per-layout dominance: keep `a` unless some other entry is no worse everywhere and better somewhere. */
+function prune(entries: Entry[]): Entry[] {
+  const kept: Entry[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    // §13.31: dedup by the *whole* action table, not just the current action.
+    const signature = [...entry.route.entries()]
+      .map(([k, a]) => `${k}=${a.fromNorth ? 'N' : 'S'}${a.card}`)
+      .sort()
+      .join('|');
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+
+    const dominated = entries.some((other) => {
+      if (other === entry) return false;
+      let everywhere = true;
+      let strict = false;
+      for (let i = 0; i < entry.outcomes.length; i++) {
+        const mine = entry.outcomes[i];
+        const theirs = other.outcomes[i];
+        if (mine < 0 || theirs < 0) continue;
+        if (theirs < mine) {
+          everywhere = false;
+          break;
+        }
+        if (theirs > mine) strict = true;
+      }
+      return everywhere && strict;
+    });
+    if (!dominated) kept.push(entry);
+  }
+  return kept;
+}
+
+function play(node: Node, seat: Seat, card: Card | null): Node {
+  const hands = node.hands.map((h) => {
+    if (h === null) return null;
+    if (card === null) return [...h];
+    if ((h[seat] & (1 << card)) === 0) return null; // this layout never had it
+    const copy = [...h];
+    copy[seat] &= ~(1 << card);
+    return copy;
+  });
+  return {
+    ...node,
+    hands,
+    trick: [...node.trick, card],
+    played: card === null ? node.played : [...node.played, card],
+  };
+}
+
+export function extractPlan(input: ExtractInput): ExtractResult {
+  const n = input.layouts.length;
+  const memo = new Map<string, Entry[]>();
+
+  const terminal = (node: Node, win: 0 | 1): Entry[] => {
+    const outcomes = new Int8Array(n).fill(-1);
+    for (const i of aliveLayouts(node)) outcomes[i] = win;
+    return [{ outcomes, route: new Map() }];
+  };
+
+  const solve = (node: Node): Entry[] => {
+    // Completed trick: resolve and continue.
+    if (node.trick.length === 4) {
+      const resolved = resolveTrick(node.leader, node.trick)!;
+      const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
+      const alive = node.hands.find((h) => h !== null)!;
+      const lead = nextLead(resolved.winner, alive[NORTH], alive[SOUTH], node.entries);
+      const tricks = [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
+      if (lead.stuck) return terminal(node, tricksNS >= input.target ? 1 : 0);
+      return solve({ ...node, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks });
+    }
+
+    const alive = node.hands.find((h) => h !== null);
+    if (!alive || (alive[NORTH] === 0 && alive[SOUTH] === 0)) {
+      return terminal(node, node.tricksNS >= input.target ? 1 : 0);
+    }
+
+    const key = viewKey(node);
+    const cached = memo.get(key);
+    if (cached) return cached;
+
+    const seat = seatAt(node.leader, node.trick.length);
+    let result: Entry[];
+
+    if (isDeclarer(seat)) {
+      const actions: Action[] = [];
+      const lead = node.trick.length === 0;
+      const hand = alive[seat];
+      for (const card of cardsOf(hand)) {
+        actions.push({ fromNorth: seat === NORTH, card });
+      }
+      if (lead && seat === NORTH && alive[SOUTH] !== 0) {
+        // North on lead may hand over to South for free.
+        for (const card of cardsOf(alive[SOUTH])) actions.push({ fromNorth: false, card });
+      }
+      if (lead && seat === SOUTH && node.entries > 0 && alive[NORTH] !== 0) {
+        for (const card of cardsOf(alive[NORTH])) actions.push({ fromNorth: true, card });
+      }
+
+      const all: Entry[] = [];
+      for (const action of actions) {
+        const handSeat = action.fromNorth ? NORTH : SOUTH;
+        const child = play(node, handSeat, action.card);
+        const next: Node = { ...child, leader: handSeat }; // the hand-over sets the leader
+        for (const entry of solve(next)) {
+          const route = new Map(entry.route);
+          route.set(key, action);
+          all.push({ outcomes: entry.outcomes, route });
+        }
+      }
+      result = prune(all);
+    } else {
+      const cards = new Set<Card>();
+      for (const i of aliveLayouts(node)) {
+        const h = node.hands[i]!;
+        for (const c of cardsOf(h[seat])) cards.add(c);
+      }
+      let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), route: new Map() }];
+      for (const card of cards) {
+        const child = play(node, seat, card);
+        const childEntries = solve(child);
+        const next: Entry[] = [];
+        for (const base of combined) {
+          for (const ce of childEntries) {
+            const outcomes = new Int8Array(n);
+            for (let i = 0; i < n; i++) {
+              const a = base.outcomes[i];
+              const b = ce.outcomes[i];
+              if (a < 0) outcomes[i] = b;
+              else if (b < 0) outcomes[i] = a;
+              else outcomes[i] = Math.min(a, b);
+            }
+            const route = new Map([...base.route, ...ce.route]);
+            next.push({ outcomes, route });
+          }
+        }
+        combined = prune(next);
+        if (combined.length === 0) break;
+      }
+      result = combined;
+    }
+
+    memo.set(key, result);
+    return result;
+  };
+
+  const startNode: Node = {
+    hands: input.layouts.map((l) => [...l.hands]),
+    leader: input.start.leader,
+    trick: [...input.start.trick],
+    tricksNS: input.start.tricksNS,
+    entries: input.start.entries,
+    played: [...input.start.played],
+    tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
+  };
+
+  const frontier = solve(startNode);
+  let best = frontier[0];
+  let bestScore = -Infinity;
+  for (const entry of frontier) {
+    let score = 0;
+    for (let i = 0; i < n; i++) if (entry.outcomes[i] === 1) score += input.layouts[i].weight;
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry;
+    }
+  }
+
+  const route = best.route;
+  const plan: Plan = {
+    lead(view) {
+      const key = keyOfView(view);
+      const action = route.get(key);
+      if (!action) throw new Error(`extractor route lacks a lead decision for ${key}`);
+      return { fromNorth: action.fromNorth, card: action.card };
+    },
+    follow(view) {
+      const key = keyOfView(view);
+      const action = route.get(key);
+      if (!action) throw new Error(`extractor route lacks a follow decision for ${key}`);
+      return action.card;
+    },
+  };
+
+  return {
+    plan,
+    score: bestScore,
+    reached: Array.from(best.outcomes, (o) => o === 1),
+  };
+}
