@@ -104,6 +104,18 @@ function planVector(
  *
  * A plan is dominated when another plan leaves the declarer no worse against
  * every (position, surviving defender card).
+ *
+ * ⚠️ PROVISIONAL — do NOT wire into `Game` and do NOT treat its output as the
+ * frozen rational support `H` (HANDOFF §13.22). Four known defects:
+ *   1. it tests *weak* dominance (no worse everywhere, strictly better once),
+ *      so removing plans can revive cards and the sets need not shrink;
+ *   2. the stopping rule only compares set *sizes*, so equal-size sets with
+ *      different members look stable;
+ *   3. `routeValue` constrains only the card under test — later defensive
+ *      cards still use every legal card, i.e. the downstream fixed-point
+ *      condition is not enforced;
+ *   4. the solver frontier holds outcome vectors, not a replayable witness
+ *      plan, so the candidate set is still hand-picked.
  */
 export function hedgedRationality(
   positions: readonly RationalPosition[],
