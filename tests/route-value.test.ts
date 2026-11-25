@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Card, hand, handText } from '../src/core/cards';
 import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
-import { highestOf, lowestOf, routeValue, type Plan } from '../src/core/route-value';
+import { highestOf, lowestOf, routeValue, type Plan, type PublicView } from '../src/core/route-value';
 import { opponentLayouts } from '../src/core/problem';
 
 const A = 12;
@@ -9,21 +9,41 @@ const K = 11;
 const Q = 10;
 const J = 9;
 
+const seatCard = (leader: number, cards: (Card | null)[], seat: number): Card | null => {
+  const index = (seat - leader + 4) % 4;
+  return index < cards.length ? cards[index] : undefined as never;
+};
+
+/** Has `seat` already discarded (shown void) in the current or a completed trick? */
+const voided = (view: PublicView, seat: number): boolean => {
+  for (const trick of view.tricks) {
+    if (seatCard(trick.leader, trick.cards, seat) === null) return true;
+  }
+  return seatCard(view.leader, view.trick, seat) === null;
+};
+
+const westVoid = (view: PublicView): boolean => voided(view, WEST);
+const eastVoid = (view: PublicView): boolean => voided(view, EAST);
+
 /**
  * North AQJT987 | South 65, entries 0.
  * A: finesse the queen; if East ducks, hand over to South and finesse the jack.
  * B: finesse the queen; if East ducks, North cashes the ace itself.
- * Both cash from the top once the king shows or both finesses are spent.
+ * Discard adaptation (SuitPlay): if West is void, the first finesse is the jack
+ * (deep) and the second round cashes the ace; if East is void, the second round
+ * finesses; both lines cash from the top once the king shows.
  */
 function makePlan(kind: 'A' | 'B'): Plan {
-  const kingSeen = (view: { played: number[] }): boolean => view.played.includes(K);
-  const cashOut = (view: { played: number[]; tricksNS: number }): boolean =>
-    kingSeen(view) || view.tricksNS >= 2;
+  const kingSeen = (view: PublicView): boolean => view.played.includes(K);
+  const cashOut = (view: PublicView): boolean => kingSeen(view) || view.tricksNS >= 2;
   return {
     lead(view, leader) {
       const hand = leader === NORTH ? view.north : view.south;
       if (cashOut(view)) return { fromNorth: leader === NORTH, card: highestOf(hand) };
       if (view.tricksNS === 0) return { fromNorth: false, card: lowestOf(view.south) };
+      // tricksNS === 1, king still out.
+      if (eastVoid(view)) return { fromNorth: false, card: lowestOf(view.south) }; // finesse
+      if (westVoid(view)) return { fromNorth: true, card: A }; // West void → cash the ace
       if (kind === 'B') return { fromNorth: true, card: A };
       return { fromNorth: false, card: lowestOf(view.south) }; // A: hand over
     },
@@ -31,7 +51,12 @@ function makePlan(kind: 'A' | 'B'): Plan {
       const mask = seat === NORTH ? view.north : view.south;
       if (mask === 0) return null;
       if (cashOut(view)) return highestOf(mask);
-      if (seat === NORTH) return view.tricksNS === 0 ? Q : kind === 'A' ? J : A;
+      if (seat === NORTH) {
+        if (view.tricksNS === 0) return westVoid(view) ? J : Q; // deep finesse when West void
+        if (westVoid(view)) return A;
+        if (eastVoid(view)) return J; // finesse when East void
+        return kind === 'A' ? J : A;
+      }
       return lowestOf(mask);
     },
   };
@@ -85,30 +110,14 @@ describe('route value', () => {
       '-/K432': [2, 2],
     };
 
-    // The five rows below need the exact `entries: 0` endgame rule: after the
-    // defence wins while South is void, who leads, and whether North's
-    // remaining winners are forced or lost. They are logged, not asserted, until
-    // that rule is pinned (HANDOFF §13.7).
-    const pending: Record<string, [number, number]> = {
-      'K432/-': [3, 3],
-      '4/K32': [2, 2],
-      '3/K42': [2, 2],
-      '2/K43': [2, 2],
-      '-/K432': [2, 2],
-    };
-
     const differ: string[] = [];
     for (const [key, want] of Object.entries(table)) {
-      if (key in pending) continue;
       const got: [number, number] = [a.get(key) ?? -1, b.get(key) ?? -1];
       if (got[0] !== want[0] || got[1] !== want[1]) {
         differ.push(`${key}: ours A${got[0]} B${got[1]} vs A${want[0]} B${want[1]}`);
       }
     }
-    for (const [key, want] of Object.entries(pending)) {
-      const got: [number, number] = [a.get(key) ?? -1, b.get(key) ?? -1];
-      console.log(`pending ${key}: ours A${got[0]} B${got[1]} vs SuitPlay A${want[0]} B${want[1]}`);
-    }
+    if (differ.length > 0) console.log('rows differing:\n' + differ.join('\n'));
 
     expect(differ).toEqual([]);
     expect(a.size).toBe(16);

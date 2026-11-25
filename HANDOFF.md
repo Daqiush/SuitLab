@@ -481,30 +481,31 @@ K43/2  ours A1 B2  vs A7 B2      43/K2  ours A1 B7  vs A1 B6
 3. 再加"南北张数不等 + entries=0"的明牌算例，专门覆盖 `stuck` 与免费交南家两条路径；
 4. 最后才上 `AQJT987 | 65` 的 16 行表；此时若仍有个别行不符，才回到 §13.7 的"表格语义存疑"去问 SuitPlay 的逐步 Play 栏。
 
-### 13.14 2026-11-25 第五次：对照器成型（11/16 行对齐）
+### 13.14 2026-11-25 第五次：对照器成型，16/16 行全部对齐
 
 按 13.13 的阶梯，先钉死原语、再建对照器，**成功**：
 
 - `tests/rules.test.ts`（8 项）：把 `resolveTrick` / `nextLead` 的契约钉死——最高牌定赢家、North 赢进免费领出、South 有牌则领出回 South、South 缺门且 North 有牌则花一个进手、无进手则 `stuck`。
-- `src/core/route-value.ts`：完整条件计划对照器。计划接口 `Plan { lead(view, leader) -> {fromNorth, card}; follow(view, seat) -> card }`；`PublicView` 只给公开信息（leader、本墩、tricksNS、自己的牌、`played` 出牌序列）。领出由计划决定由北还是免费交南；防守在固定布局上取 `min`。复用共享的 `resolveTrick`/`nextLead`，不会与引擎漂移。
-- `tests/route-value.test.ts`（2 项）：明牌 3 墩算例通过；`AQJT987 | 65` 的 16 行中 **11 行精确对齐**（含最难的 `43/K2 → A1/B6`、`Kxx/x → A7/B2`、`Kx/xx → A7/B7`、`432/K → A6/B6` 等）。
+- `src/core/route-value.ts`：完整条件计划对照器。计划接口 `Plan { lead(view, leader) -> {fromNorth, card}; follow(view, seat) -> card }`；`PublicView` 给公开信息（leader、本墩、tricksNS、自己的牌、`played` 出牌序列、**已完成的墩历史**（含 null=垫牌））。领出由计划决定由北还是免费交南；防守在固定布局上取 `min`。复用共享的 `resolveTrick`/`nextLead`。
+- `tests/route-value.test.ts`（2 项）：明牌 3 墩算例通过；`AQJT987 | 65` 的 **16 行全部精确对齐**。
 
-**仍在差的 5 行**（测试里记为 `pending`、只 log 不断言），全部是"**防守赢进且南家已缺门**"的尾局：
+**关键的收尾**（之前 5 行差 1 墩）：根因是 A/B 计划缺"看到垫牌就改路线"的条件分支，`stuck` 一直是对的。补齐三条垫牌适应规则后 16 行全对齐：
 
-```
-K432/-   ours A3 B2  vs A3 B3     ← B 差 1（ours 2，应 3）
-4/K32    ours A1 B2  vs A2 B2     ← A 差 1（ours 1，应 2）
-3/K42    ours A1 B2  vs A2 B2     ← 同上
-2/K43    ours A1 B2  vs A2 B2     ← 同上
--/K432   ours A1 B2  vs A2 B2     ← 同上
-```
+1. 第一墩西家垫牌（西缺门、东 K432）→ 第一墩北家出 **J**（深飞，不是 Q），第二墩**两线都拔 A**；
+2. 第一墩东家垫牌（东缺门、西 K432）→ 第二墩**两线都继续飞**（B 不再拔 A）；
+3. 第二墩南家出小、西家垫牌（x/Kxx）→ 北家出 **A**（两线）。
 
-差异根源已定位（**注意：不是 `nextLead` 的问题**）：这 5 行里西家或东家**缺门垫牌**，庄家能看到"某家缺门"，从而知道另一家持有全部 4 张（含 K），**其最优续打应当跟着改变**。而我们的 A/B 计划是"傻"的固定续打（机械地飞 Q 再飞 J / 拔 A），没有"看到垫牌就改路线"这条条件分支，所以把庄家算成了傻子。
+（之前 13.14 的"要在 nextLead 里补防守领小牌"是误判，已作废；`stuck` 判全失正确，未改。）
 
-**`nextLead` 的 `stuck` 判"剩余墩全失"是对的，不要改。**（之前 13.14 曾误写成"要在 `nextLead` 里补防守领小牌进北家赢墩"，作废。）真正要修的是**计划 π 的定义**：给 A/B 补上"某家第一墩即垫牌 → 按已知四张集中一家的情况改续打"这一条件分支。要精确，需要 SuitPlay 对这 5 个分布的逐步 Play 栏（§13.7 早已指出"我们的 A/B 后续并非 SuitPlay 实际路线"）。修好计划后，16 行应全部对齐；`stuck` 维持原样。
+**遗留（与对照器无关）**：`tests/game-statistics.test.ts`（2 项）当前失败——它仍按旧的逐手条件率语义断言 `view.bestWinRate === max(options().map(o=>o.winRate))`，并在 `play()` 后直接断言 `game.deviation`；这两者早已随"指标移入 Worker"改成 `applyMeasuredRate()` + 暴露线全局率。该测试是 `cc4e001`（halt 接口）时代引入的过期断言，需按新架构重写。
 
+### 13.15 下一步（对照器已可作引擎防守的依据）
 
-**遗留（与对照器无关）**：`tests/game-statistics.test.ts`（2 项）当前失败——它仍按旧的逐手条件率语义断言 `view.bestWinRate === max(options().map(o=>o.winRate))`，并在 `play()` 后直接断言 `game.deviation`；这两者早已随"指标移入 Worker"改成 `applyMeasuredRate()` + 暴露线全局率。该测试是 `cc4e001`（halt 接口）时代引入的过期断言，需按新架构重写，不在本轮对照器工作范围内。
+对照器 `routeValue(hands, plan, {target, northEntries})` 已能精确给出"固定完整计划 π 在固定布局 D 下的最坏防守墩数"。据此落地 §13.9 的剩余工作：
+
+1. 把 A/B 这类"计划 π"接到 `Game`：判断庄家动作最优性、从 `H`（历史合法且当时理性）钉布局、兑现目标 7/6 的 A/B 训练效果；
+2. 实现"当时理性"判定（§13.9）：每张防守牌出前，按当时公开历史对各候选 π 比较，支配牌才剔除，并冻结 `R(h,D)`；
+3. 把 `game-statistics.test.ts` 按新架构重写。
 
 
 

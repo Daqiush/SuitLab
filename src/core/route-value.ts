@@ -3,11 +3,11 @@
  *
  *   v_pi(D) = min_delta T(pi, delta, D)
  *
- * The plan sees only `PublicView`. On lead it chooses which hand leads (North
- * may lead on, or hand over to South for free — HANDOFF §13.11) and that choice
- * sets the leader of the following trick. The defence sees the whole layout and
- * minimises the declarer's result. Trick resolution and the lead model are the
- * shared `resolveTrick` / `nextLead`, pinned by `tests/rules.test.ts`.
+ * The plan sees only `PublicView` (including the completed-trick history, so it
+ * can react to a defender discarding). On lead it chooses which hand leads
+ * (North may lead on, or hand over to South for free). The defence sees the
+ * whole layout and minimises the declarer's result. Trick resolution and the
+ * lead model are the shared `resolveTrick` / `nextLead`.
  */
 
 import { Card, cardsOf } from './cards';
@@ -22,6 +22,8 @@ export interface PublicView {
   south: number;
   /** Every card played so far, in order (the plan may not see the defenders' holdings). */
   played: number[];
+  /** Completed tricks, oldest first (null = that seat discarded / was void). */
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
 }
 
 export interface Plan {
@@ -49,6 +51,7 @@ interface Position {
   tricksNS: number;
   entries: number;
   played: number[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
 }
 
 const viewOf = (pos: Position): PublicView => ({
@@ -58,16 +61,18 @@ const viewOf = (pos: Position): PublicView => ({
   north: pos.hands[NORTH],
   south: pos.hands[SOUTH],
   played: [...pos.played],
+  tricks: pos.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
 });
 
 function search(pos: Position, plan: Plan, memo: Map<string, number>): number {
   if (pos.trick.length === 4) {
     const resolved = resolveTrick(pos.leader, pos.trick)!;
     const tricksNS = pos.tricksNS + resolved.nsTrick;
+    const tricks = [...pos.tricks, { leader: pos.leader, cards: [...pos.trick] }];
     const lead = nextLead(resolved.winner, pos.hands[NORTH], pos.hands[SOUTH], pos.entries);
     if (lead.stuck) return tricksNS;
     return search(
-      { ...pos, leader: lead.leader, entries: lead.entries, trick: [], tricksNS },
+      { ...pos, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks },
       plan,
       memo,
     );
@@ -127,6 +132,7 @@ export function routeValue(
     tricksNS: 0,
     entries: options.northEntries ?? Number.POSITIVE_INFINITY,
     played: [],
+    tricks: [],
   };
   const tricks = search(start, plan, new Map());
   return { tricks, reached: tricks >= options.target };
