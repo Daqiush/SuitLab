@@ -481,6 +481,29 @@ K43/2  ours A1 B2  vs A7 B2      43/K2  ours A1 B7  vs A1 B6
 3. 再加"南北张数不等 + entries=0"的明牌算例，专门覆盖 `stuck` 与免费交南家两条路径；
 4. 最后才上 `AQJT987 | 65` 的 16 行表；此时若仍有个别行不符，才回到 §13.7 的"表格语义存疑"去问 SuitPlay 的逐步 Play 栏。
 
+### 13.14 2026-11-25 第五次：对照器成型（11/16 行对齐）
+
+按 13.13 的阶梯，先钉死原语、再建对照器，**成功**：
+
+- `tests/rules.test.ts`（8 项）：把 `resolveTrick` / `nextLead` 的契约钉死——最高牌定赢家、North 赢进免费领出、South 有牌则领出回 South、South 缺门且 North 有牌则花一个进手、无进手则 `stuck`。
+- `src/core/route-value.ts`：完整条件计划对照器。计划接口 `Plan { lead(view, leader) -> {fromNorth, card}; follow(view, seat) -> card }`；`PublicView` 只给公开信息（leader、本墩、tricksNS、自己的牌、`played` 出牌序列）。领出由计划决定由北还是免费交南；防守在固定布局上取 `min`。复用共享的 `resolveTrick`/`nextLead`，不会与引擎漂移。
+- `tests/route-value.test.ts`（2 项）：明牌 3 墩算例通过；`AQJT987 | 65` 的 16 行中 **11 行精确对齐**（含最难的 `43/K2 → A1/B6`、`Kxx/x → A7/B2`、`Kx/xx → A7/B7`、`432/K → A6/B6` 等）。
+
+**仍在差的 5 行**（测试里记为 `pending`、只 log 不断言），全部是"**防守赢进且南家已缺门**"的尾局：
+
+```
+K432/-   ours A3 B2  vs A3 B3     ← B 差 1（ours 2，应 3）
+4/K32    ours A1 B2  vs A2 B2     ← A 差 1（ours 1，应 2）
+3/K42    ours A1 B2  vs A2 B2     ← 同上
+2/K43    ours A1 B2  vs A2 B2     ← 同上
+-/K432   ours A1 B2  vs A2 B2     ← 同上
+```
+
+差异根源已定位：**`entries:0` 的尾局语义**——当防守方赢进、且南家已缺门（北家还有大牌）时，到底谁领出？我们目前按 `nextLead` 的 `stuck` 直接判"剩余墩全失"，而 SuitPlay 显然让北家还能被迫赢一墩（例如东家持 `K432`、北家剩 `AT987` 时，东家领小牌会被北家吃进，从而 A 拿 2 墩而非 1）。**这一步需要在 `nextLead` 里补"防守领小牌进北家赢墩"的规则**（或从 SuitPlay 逐步 Play 栏确认），是下一步的唯一硬骨头；修好它，16 行应全部对齐。
+
+**遗留（与对照器无关）**：`tests/game-statistics.test.ts`（2 项）当前失败——它仍按旧的逐手条件率语义断言 `view.bestWinRate === max(options().map(o=>o.winRate))`，并在 `play()` 后直接断言 `game.deviation`；这两者早已随"指标移入 Worker"改成 `applyMeasuredRate()` + 暴露线全局率。该测试是 `cc4e001`（halt 接口）时代引入的过期断言，需按新架构重写，不在本轮对照器工作范围内。
+
+
 
 
 
