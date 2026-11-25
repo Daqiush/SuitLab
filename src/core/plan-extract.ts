@@ -124,11 +124,10 @@ function prune(entries: Entry[]): Entry[] {
   const kept: Entry[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    // §13.31: dedup by the *whole* action table, not just the current action.
-    const signature = [...entry.route.entries()]
-      .map(([k, a]) => `${k}=${a.fromNorth ? 'N' : 'S'}${a.card}`)
-      .sort()
-      .join('|');
+    // One replayable witness per *outcome vector* is enough to score the root.
+    // (Deduping by the current action would wrongly merge routes whose later
+    // visible branches differ; other witnesses for `R` are kept on demand.)
+    const signature = entry.outcomes.join(',');
     if (seen.has(signature)) continue;
     seen.add(signature);
 
@@ -156,7 +155,8 @@ function prune(entries: Entry[]): Entry[] {
 function play(node: Node, seat: Seat, card: Card | null): Node {
   const hands = node.hands.map((h) => {
     if (h === null) return null;
-    if (card === null) return [...h];
+    // A void discard is only possible where this seat really is out of cards.
+    if (card === null) return h[seat] === 0 ? [...h] : null;
     if ((h[seat] & (1 << card)) === 0) return null; // this layout never had it
     const copy = [...h];
     copy[seat] &= ~(1 << card);
@@ -193,7 +193,9 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     }
 
     const alive = node.hands.find((h) => h !== null);
-    if (!alive || (alive[NORTH] === 0 && alive[SOUTH] === 0)) {
+    // Only settle once the trick is over: with cards still to come in this
+    // trick, a side that has run out has not finished playing it yet.
+    if (!alive || (node.trick.length === 0 && alive[NORTH] === 0 && alive[SOUTH] === 0)) {
       return terminal(node, node.tricksNS >= input.target ? 1 : 0);
     }
 
@@ -223,7 +225,8 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       for (const action of actions) {
         const handSeat = action.fromNorth ? NORTH : SOUTH;
         const child = play(node, handSeat, action.card);
-        const next: Node = { ...child, leader: handSeat }; // the hand-over sets the leader
+        // Only a lead (or a hand-over lead) moves the lead; following does not.
+        const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
         for (const entry of solve(next)) {
           const route = new Map(entry.route);
           route.set(key, action);
