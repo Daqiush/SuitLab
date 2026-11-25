@@ -1,18 +1,20 @@
 /**
- * Plan extractor (HANDOFF §13.29–13.31).
+ * Plan extractor (HANDOFF §13.29–13.34).
  *
- * Searches the *observable* game tree and returns a complete conditional route:
- * a `Plan` whose action table is keyed by the public view. Declarer nodes keep a
- * whole non-dominated frontier of `{outcomes, route}` entries (never a local
- * argmax); defender nodes combine the sub-frontiers of every card the defence
- * could show and take the worse outcome per layout. Only the root scores by the
- * original weights.
+ * Searches the *observable* game tree and returns a complete conditional route.
+ * Declarer nodes keep a whole non-dominated frontier; defender nodes combine
+ * the sub-frontiers of every card (including the void `null`) and take the worse
+ * outcome per layout. Only the root scores by the original weights.
+ *
+ * Routes are kept as a *shared witness tree* — "this action, then that child" —
+ * and expanded into a lookup table once, after the root route is chosen. Copying
+ * a full `Map` at every step is what produced ~2.9M tables per extraction.
  */
 
 import { cardsOf, type Card } from './cards';
 import { NORTH, SOUTH, type Seat } from './dd';
 import { nextLead, resolveTrick } from './rules';
-import type { Plan, PublicView } from './route-value';
+import type { Plan } from './route-value';
 
 export interface ExtractLayout {
   hands: number[]; // [South, West, North, East]
@@ -39,24 +41,24 @@ interface Action {
   card: Card;
 }
 
+/** Shared route witness: decisions chain, defence combinations fan out. */
+type Witness =
+  | { kind: 'leaf' }
+  | { kind: 'decision'; key: string; action: Action; child: Witness }
+  | { kind: 'branches'; children: Witness[] };
+
 interface Entry {
   outcomes: Int8Array; // per layout: 1 reach, 0 miss, -1 inactive
-  route: Map<string, Action>;
+  witness: Witness;
 }
 
 export interface ExtractResult {
   plan: Plan;
-  /** Weighted success over `layouts`. */
   score: number;
-  /** Reached flag per input layout. */
   reached: boolean[];
-  /** Size of the root frontier (for cost measurement, not correctness). */
   frontierSize: number;
-  /** Number of memo keys stored during this call (cost measurement). */
   memoSize: number;
-  /** Number of route tables allocated during this call (cost measurement). */
   routeTables: number;
-  /** Entries in the chosen root route table — what the returned Plan retains. */
   routeSize: number;
 }
 
@@ -105,20 +107,6 @@ function viewKey(node: Node): string {
   });
 }
 
-function publicView(node: Node): PublicView {
-  const alive = node.hands.find((h) => h !== null)!;
-  return {
-    leader: node.leader,
-    trick: [...node.trick],
-    tricksNS: node.tricksNS,
-    north: alive[NORTH],
-    south: alive[SOUTH],
-    entries: node.entries,
-    played: [...node.played],
-    tricks: node.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
-  };
-}
-
 function aliveLayouts(node: Node): number[] {
   const out: number[] = [];
   node.hands.forEach((h, i) => {
@@ -127,14 +115,33 @@ function aliveLayouts(node: Node): number[] {
   return out;
 }
 
-/** Per-layout dominance: keep `a` unless some other entry is no worse everywhere and better somewhere. */
+const LEAF: Witness = { kind: 'leaf' };
+
+function branches(children: Witness[]): Witness {
+  return children.length === 1 ? children[0] : { kind: 'branches', children };
+}
+
+/** Expand a witness tree into the lookup table the `Plan` replays. */
+function expand(witness: Witness): Map<string, Action> {
+  const out = new Map<string, Action>();
+  const walk = (w: Witness): void => {
+    if (w.kind === 'leaf') return;
+    if (w.kind === 'decision') {
+      out.set(w.key, w.action);
+      walk(w.child);
+      return;
+    }
+    for (const child of w.children) walk(child);
+  };
+  walk(witness);
+  return out;
+}
+
+/** Per-layout dominance; one witness per outcome vector is enough to score the root. */
 function prune(entries: Entry[]): Entry[] {
   const kept: Entry[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    // One replayable witness per *outcome vector* is enough to score the root.
-    // (Deduping by the current action would wrongly merge routes whose later
-    // visible branches differ; other witnesses for `R` are kept on demand.)
     const signature = entry.outcomes.join(',');
     if (seen.has(signature)) continue;
     seen.add(signature);
@@ -186,11 +193,10 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   const terminal = (node: Node, win: 0 | 1): Entry[] => {
     const outcomes = new Int8Array(n).fill(-1);
     for (const i of aliveLayouts(node)) outcomes[i] = win;
-    return [{ outcomes, route: new Map() }];
+    return [{ outcomes, witness: LEAF }];
   };
 
   const solve = (node: Node): Entry[] => {
-    // Completed trick: resolve and continue.
     if (node.trick.length === 4) {
       const resolved = resolveTrick(node.leader, node.trick)!;
       const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
@@ -222,32 +228,33 @@ export function extractPlan(input: ExtractInput): ExtractResult {
         // A void declarer discards automatically; it is not a choice to record.
         result = solve(play(node, seat, null));
       } else {
-      const actions: Action[] = [];
-      for (const card of cardsOf(hand)) {
-        actions.push({ fromNorth: seat === NORTH, card });
-      }
-      if (lead && seat === NORTH && alive[SOUTH] !== 0) {
-        // North on lead may hand over to South for free.
-        for (const card of cardsOf(alive[SOUTH])) actions.push({ fromNorth: false, card });
-      }
-      if (lead && seat === SOUTH && node.entries > 0 && alive[NORTH] !== 0) {
-        for (const card of cardsOf(alive[NORTH])) actions.push({ fromNorth: true, card });
-      }
-
-      const all: Entry[] = [];
-      for (const action of actions) {
-        const handSeat = action.fromNorth ? NORTH : SOUTH;
-        const child = play(node, handSeat, action.card);
-        // Only a lead (or a hand-over lead) moves the lead; following does not.
-        const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
-        for (const entry of solve(next)) {
-          const route = new Map(entry.route);
-          routeTables += 1;
-          route.set(key, action);
-          all.push({ outcomes: entry.outcomes, route });
+        const actions: Action[] = [];
+        for (const card of cardsOf(hand)) {
+          actions.push({ fromNorth: seat === NORTH, card });
         }
-      }
-      result = prune(all);
+        if (lead && seat === NORTH && alive[SOUTH] !== 0) {
+          // North on lead may hand over to South for free.
+          for (const card of cardsOf(alive[SOUTH])) actions.push({ fromNorth: false, card });
+        }
+        if (lead && seat === SOUTH && node.entries > 0 && alive[NORTH] !== 0) {
+          for (const card of cardsOf(alive[NORTH])) actions.push({ fromNorth: true, card });
+        }
+
+        const all: Entry[] = [];
+        for (const action of actions) {
+          const handSeat = action.fromNorth ? NORTH : SOUTH;
+          const child = play(node, handSeat, action.card);
+          // Only a lead (or a hand-over lead) moves the lead; following does not.
+          const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
+          for (const entry of solve(next)) {
+            routeTables += 1; // one witness node per decision, no map copy
+            all.push({
+              outcomes: entry.outcomes,
+              witness: { kind: 'decision', key, action, child: entry.witness },
+            });
+          }
+        }
+        result = prune(all);
       }
     } else {
       // A void seat must still be given the null follow: without it, layouts
@@ -262,10 +269,9 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       const options: (Card | null)[] = [...cards];
       if (anyVoid) options.push(null);
 
-      let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), route: new Map() }];
-      for (const card of options) {
-        const child = play(node, seat, card);
-        const childEntries = solve(child);
+      const perCard = options.map((card) => solve(play(node, seat, card)));
+      let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), witness: LEAF }];
+      for (const childEntries of perCard) {
         const next: Entry[] = [];
         for (const base of combined) {
           for (const ce of childEntries) {
@@ -277,9 +283,19 @@ export function extractPlan(input: ExtractInput): ExtractResult {
               else if (b < 0) outcomes[i] = a;
               else outcomes[i] = Math.min(a, b);
             }
-            const route = new Map([...base.route, ...ce.route]);
             routeTables += 1;
-            next.push({ outcomes, route });
+            // `branches()` collapses a single child, so the base may itself be a
+            // decision or a leaf — it must not be dropped when merging.
+            const baseChildren =
+              base.witness.kind === 'branches'
+                ? base.witness.children
+                : base.witness.kind === 'leaf'
+                  ? []
+                  : [base.witness];
+            next.push({
+              outcomes,
+              witness: branches([...baseChildren, ce.witness]),
+            });
           }
         }
         combined = prune(next);
@@ -314,18 +330,16 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     }
   }
 
-  const route = best.route;
+  const route = expand(best.witness);
   const plan: Plan = {
     lead(view) {
-      const key = keyOfView(view);
-      const action = route.get(key);
-      if (!action) throw new Error(`extractor route lacks a lead decision for ${key}`);
+      const action = route.get(keyOfView(view));
+      if (!action) throw new Error(`extractor route lacks a lead decision for ${keyOfView(view)}`);
       return { fromNorth: action.fromNorth, card: action.card };
     },
     follow(view) {
-      const key = keyOfView(view);
-      const action = route.get(key);
-      if (!action) throw new Error(`extractor route lacks a follow decision for ${key}`);
+      const action = route.get(keyOfView(view));
+      if (!action) throw new Error(`extractor route lacks a follow decision for ${keyOfView(view)}`);
       return action.card;
     },
   };
