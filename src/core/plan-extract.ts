@@ -207,9 +207,13 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     let result: Entry[];
 
     if (isDeclarer(seat)) {
-      const actions: Action[] = [];
       const lead = node.trick.length === 0;
       const hand = alive[seat];
+      if (!lead && hand === 0) {
+        // A void declarer discards automatically; it is not a choice to record.
+        result = solve(play(node, seat, null));
+      } else {
+      const actions: Action[] = [];
       for (const card of cardsOf(hand)) {
         actions.push({ fromNorth: seat === NORTH, card });
       }
@@ -234,14 +238,22 @@ export function extractPlan(input: ExtractInput): ExtractResult {
         }
       }
       result = prune(all);
+      }
     } else {
+      // A void seat must still be given the null follow: without it, layouts
+      // where that defender has run out simply vanish from the search.
       const cards = new Set<Card>();
+      let anyVoid = false;
       for (const i of aliveLayouts(node)) {
         const h = node.hands[i]!;
         for (const c of cardsOf(h[seat])) cards.add(c);
+        if (h[seat] === 0) anyVoid = true;
       }
+      const options: (Card | null)[] = [...cards];
+      if (anyVoid) options.push(null);
+
       let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), route: new Map() }];
-      for (const card of cards) {
+      for (const card of options) {
         const child = play(node, seat, card);
         const childEntries = solve(child);
         const next: Entry[] = [];
