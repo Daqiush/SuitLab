@@ -164,26 +164,24 @@ export function hedgedRationality(
   return { cards, plans: livePlans };
 }
 
-/** Cards of `seat` in `position` not strictly dominated against `plans`. */
-function nonDominatedCards(
-  position: RationalPosition,
-  seat: Seat,
-  plans: readonly Plan[],
+/**
+ * Pure dominance kernel: keep the cards that are not *weakly* dominated.
+ *
+ * `c` is removed when some `c′` is no worse against every candidate route and
+ * strictly better against at least one. This is the weak reading, kept
+ * deliberately pure so the small-game tests can pin its consequences:
+ *  - equal vectors must both survive (or an all-equal set erases itself);
+ *  - removing a route can *revive* a card that only that route dominated.
+ */
+export function nonDominated(
+  vectors: ReadonlyMap<Card, readonly number[]>,
 ): Card[] {
-  const legal = cardsOf(position.hands[seat]);
-  if (legal.length <= 1) return legal;
-  const outcomes = new Map<Card, number[]>();
-  for (const card of legal) {
-    outcomes.set(
-      card,
-      plans.map((plan) => outcomeAfterDefence(position, seat, card, plan)),
-    );
-  }
-  return legal.filter((card) => {
-    const mine = outcomes.get(card)!;
-    return !legal.some((other) => {
+  const cards = [...vectors.keys()];
+  return cards.filter((card) => {
+    const mine = vectors.get(card)!;
+    return !cards.some((other) => {
       if (other === card) return false;
-      const theirs = outcomes.get(other)!;
+      const theirs = vectors.get(other)!;
       let everywhere = true;
       let strict = false;
       for (let i = 0; i < mine.length; i++) {
@@ -196,4 +194,22 @@ function nonDominatedCards(
       return everywhere && strict;
     });
   });
+}
+
+/** Cards of `seat` in `position` not strictly dominated against `plans`. */
+function nonDominatedCards(
+  position: RationalPosition,
+  seat: Seat,
+  plans: readonly Plan[],
+): Card[] {
+  const legal = cardsOf(position.hands[seat]);
+  if (legal.length <= 1) return legal;
+  const vectors = new Map<Card, number[]>();
+  for (const card of legal) {
+    vectors.set(
+      card,
+      plans.map((plan) => outcomeAfterDefence(position, seat, card, plan)),
+    );
+  }
+  return nonDominated(vectors);
 }
