@@ -56,6 +56,8 @@ export interface ExtractResult {
   memoSize: number;
   /** Number of route tables allocated during this call (cost measurement). */
   routeTables: number;
+  /** Entries in the chosen root route table — what the returned Plan retains. */
+  routeSize: number;
 }
 
 interface Node {
@@ -335,5 +337,6 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     frontierSize: frontier.length,
     memoSize: memo.size,
     routeTables,
+    routeSize: route.size,
   };
 }
