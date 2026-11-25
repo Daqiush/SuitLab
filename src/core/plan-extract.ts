@@ -50,6 +50,12 @@ export interface ExtractResult {
   score: number;
   /** Reached flag per input layout. */
   reached: boolean[];
+  /** Size of the root frontier (for cost measurement, not correctness). */
+  frontierSize: number;
+  /** Number of memo keys stored during this call (cost measurement). */
+  memoSize: number;
+  /** Number of route tables allocated during this call (cost measurement). */
+  routeTables: number;
 }
 
 interface Node {
@@ -173,6 +179,7 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 export function extractPlan(input: ExtractInput): ExtractResult {
   const n = input.layouts.length;
   const memo = new Map<string, Entry[]>();
+  let routeTables = 0;
 
   const terminal = (node: Node, win: 0 | 1): Entry[] => {
     const outcomes = new Int8Array(n).fill(-1);
@@ -233,6 +240,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
         const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
         for (const entry of solve(next)) {
           const route = new Map(entry.route);
+          routeTables += 1;
           route.set(key, action);
           all.push({ outcomes: entry.outcomes, route });
         }
@@ -268,6 +276,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
               else outcomes[i] = Math.min(a, b);
             }
             const route = new Map([...base.route, ...ce.route]);
+            routeTables += 1;
             next.push({ outcomes, route });
           }
         }
@@ -323,5 +332,8 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     plan,
     score: bestScore,
     reached: Array.from(best.outcomes, (o) => o === 1),
+    frontierSize: frontier.length,
+    memoSize: memo.size,
+    routeTables,
   };
 }
