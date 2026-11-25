@@ -226,6 +226,10 @@ function renderTrick(): void {
   trickEl.replaceChildren();
 
   if (game.trick.length === 0) {
+    if (game.status === 'halted') {
+      prevTrickSlots = new Map();
+      return;
+    }
     const hint = document.createElement('div');
     hint.className = 'trick-hint';
     if (game.status === 'success') {
@@ -349,6 +353,11 @@ function deviationText(deviation: { rate: number; bestRate: number } | null): st
 function renderMessage(): void {
   if (!game) return;
   messageEl.className = 'message';
+  if (game.status === 'halted') {
+    messageEl.classList.add('failure');
+    messageEl.textContent = game.message;
+    return;
+  }
   if (game.awaitingClear) {
     messageEl.textContent = '';
     return;

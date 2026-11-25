@@ -29,7 +29,7 @@ import { Problem } from './problem';
 import { LineSolver, LineState, layoutWeights, type ForcedStep } from './line';
 import { mulberry32 } from './rng';
 
-export type GameStatus = 'playing' | 'success' | 'failed';
+export type GameStatus = 'playing' | 'success' | 'failed' | 'halted';
 
 export interface MoveOption {
   fromNorth: boolean;
@@ -582,9 +582,40 @@ export class Game {
     this.advance();
   }
 
+  /**
+   * Stop only when a caller has established the rational history support and
+   * the subset that can realize the intended actual result. This deliberately
+   * does not infer either set from the old legality-only `consistent` belief.
+   */
+  haltIfNoContinuation(
+    rationalLayouts: readonly number[],
+    desiredLayouts: readonly number[],
+  ): boolean {
+    if (this.status !== 'playing') return false;
+    if (rationalLayouts.length === 0) {
+      this.status = 'halted';
+      this.message = '无合理分布。';
+      return true;
+    }
+    const supported = new Set(rationalLayouts);
+    if (!desiredLayouts.some((index) => supported.has(index))) {
+      this.status = 'halted';
+      this.message = '分布无法继续题意。';
+      return true;
+    }
+    return false;
+  }
+
   advance(): void {
     while (this.status === 'playing') {
       if (this.awaitingClear) break;
+      // A legal-history impossibility also rules out every rational history.
+      // The converse is not true; the future rational-support evaluator must
+      // supply that stronger empty set explicitly.
+      if (this.consistent.length === 0) {
+        this.haltIfNoContinuation([], []);
+        break;
+      }
       if (this.trick.length === 4) {
         this.finishTrick();
         if (this.awaitingClear) break; // wait for the player to collect the trick
