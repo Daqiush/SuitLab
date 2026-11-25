@@ -34,6 +34,14 @@ export interface ExtractInput {
   layouts: ExtractLayout[];
   start: ExtractStart;
   target: number;
+  /**
+   * Phase-1 experiment (HANDOFF §13.36): memoise on the coarse decision state
+   * instead of the full public history. Values stay correct and the cost drops
+   * ~70x, but the route witness is then reused across histories and the replay
+   * key no longer matches — phase 2 must regenerate keys per real history.
+   * Off by default so the current (correct) route extraction is unaffected.
+   */
+  coarseMemo?: boolean;
 }
 
 interface Action {
@@ -92,6 +100,20 @@ function keyOfView(v: {
     .join(';');
   return `${v.leader}|${trick}|${v.tricksNS}|${v.entries}|${v.north}|${v.south}|${v.played.join(',')}|${tricks}`;
 }
+
+/**
+ * Coarse *decision-state* key for phase 1 (HANDOFF §13.36): per-layout remaining
+ * hands and aliveness plus the position, but NOT `played`/`tricks`. The frontier
+ * values depend only on this, so the fine public history need not multiply the
+ * memo keys. Route witnesses must never be reused across histories — phase 2
+ * regenerates the action keys from the real history.
+ */
+function stateKey(node: Node): string {
+  const hands = node.hands.map((h) => (h === null ? 'x' : h.join('.'))).join('|');
+  const trick = node.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
+  return `${hands}#${node.leader}|${trick}|${node.tricksNS}|${node.entries}`;
+}
+export { stateKey as coarseStateKey };
 
 function viewKey(node: Node): string {
   const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];
@@ -214,7 +236,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       return terminal(node, node.tricksNS >= input.target ? 1 : 0);
     }
 
-    const key = viewKey(node);
+    const key = input.coarseMemo ? stateKey(node) : viewKey(node);
     const cached = memo.get(key);
     if (cached) return cached;
 
