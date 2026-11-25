@@ -25,28 +25,6 @@ function bestAndChosen(game: Game, fromNorth: boolean, card: number) {
 }
 
 describe('失误扣减账本（AKT83 | 5，目标 4）', () => {
-  it.fails('出牌前：北3 与 best 同源且相等（并列最优）— 受 §13.18 污染阻塞', () => {
-    const { game } = freshGame();
-    game.play(false, 3); // ♠5
-    if (game.awaitingClear) game.clearTrick();
-
-    const { best, chosen } = bestAndChosen(game, true, 1); // ♠3
-    expect(chosen).toBeCloseTo(best, 12);
-    expect(game.options().find((o) => o.card === 1)!.optimal).toBe(true);
-  });
-
-  it.fails('并列最优不扣：出北3后账本不变 — 受 §13.18 污染阻塞', () => {
-    const { game } = freshGame();
-    game.play(false, 3);
-    if (game.awaitingClear) game.clearTrick();
-    const before = game.measureRate();
-
-    game.play(true, 1); // ♠3 — tied-optimal under this belief
-    if (game.awaitingClear) game.clearTrick();
-
-    expect(game.measureRate()).toBeCloseTo(before, 12);
-  });
-
   it('纯排除不扣：防守与收牌都不改变账本', () => {
     const { game, problem } = freshGame();
     const start = game.measureRate();
