@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Card, hand, handText } from '../src/core/cards';
 import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
 import { highestOf, lowestOf, routeValue, type Plan, type PublicView } from '../src/core/route-value';
-import { opponentLayouts } from '../src/core/problem';
+import { opponentLayouts, problemFromHands } from '../src/core/problem';
+import type { LineState } from '../src/core/line';
 
 const A = 12;
 const K = 11;
@@ -122,5 +123,43 @@ describe('route value', () => {
     expect(differ).toEqual([]);
     expect(a.size).toBe(16);
     expect(b.size).toBe(16);
+  });
+
+  it('distinguishes the fixed plan from the overall-optimal belief on QJ76/942', () => {
+    // AKT83 | 5, entries ∞, target 4. After South ♠5 and West ♠J, West=QJ76 East=942.
+    const problem = problemFromHands(hand('AKT83'), hand('5'), Infinity, SOUTH, 4);
+    if (!problem || !problem.line) throw new Error('no problem');
+    const line = problem.line;
+    const layouts = problem.layouts;
+    const J = 9;
+    const FIVE = 3;
+    const ACE = 12;
+    const idx = layouts.findIndex(
+      (l) => handText(l[WEST]) === 'QJ76' && handText(l[EAST]) === '942',
+    );
+    expect(idx).toBeGreaterThanOrEqual(0);
+
+    const belief = layouts.map((_, i) => i).filter((i) => (layouts[i][WEST] & (1 << J)) !== 0);
+    const stateAfterAce: LineState = {
+      south: hand('5') & ~(1 << FIVE),
+      north: hand('AKT83') & ~(1 << ACE),
+      westPlayed: 1 << J,
+      eastPlayed: 0,
+      leader: SOUTH,
+      trick: [FIVE, J, ACE],
+      entries: Infinity,
+      tricksNS: 0,
+      tricksPlayed: 0,
+    };
+
+    // 1) The overall-optimal continuation over the whole belief may sacrifice
+    //    this layout, so QJ76/942 is not in its winning set.
+    expect(line.successSet(belief, stateAfterAce)).not.toContain(idx);
+
+    // 2) With clairvoyance (the layout is the only possibility), a continuation
+    //    exists that wins it — the fixed/clairvoyant plan is NOT "cash from the
+    //    top" (that makes 3), but "finesse the ten to drive out the nine, then
+    //    the king drops the queen".
+    expect(line.successSet([idx], stateAfterAce)).toContain(idx);
   });
 });
