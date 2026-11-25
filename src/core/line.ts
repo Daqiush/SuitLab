@@ -186,6 +186,8 @@ export class LineSolver {
   ): number {
     if (this.total === 0) return 0;
     const belief = this.layouts.map((_, i) => i);
+    const savedPath = this.forcedPath;
+    const savedClass = this.cardClass;
     this.forcedPath = path;
     this.cardClass = classOf ?? ((card) => String(card));
     try {
@@ -196,7 +198,8 @@ export class LineSolver {
       }
       return best / this.total;
     } finally {
-      this.forcedPath = [];
+      this.forcedPath = savedPath;
+      this.cardClass = savedClass;
     }
   }
 
@@ -217,6 +220,8 @@ export class LineSolver {
       empty.fill(INACTIVE_OUTCOME);
       return empty;
     }
+    const savedPath = this.forcedPath;
+    const savedClass = this.cardClass;
     this.forcedPath = path;
     this.cardClass = classOf ?? ((card) => String(card));
     try {
@@ -235,7 +240,8 @@ export class LineSolver {
       empty.fill(INACTIVE_OUTCOME);
       return empty;
     } finally {
-      this.forcedPath = [];
+      this.forcedPath = savedPath;
+      this.cardClass = savedClass;
     }
   }
 

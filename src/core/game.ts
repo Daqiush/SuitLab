@@ -427,7 +427,8 @@ export class Game {
     );
 
     const best = Math.max(...options.map((o) => o.wins), 0);
-    for (const option of options) option.optimal = option.wins === best;
+    const tolerance = 1e-9 * Math.max(1, Math.abs(best));
+    for (const option of options) option.optimal = option.wins >= best - tolerance;
     this.optionsCache = { key, value: options };
     return options;
   }
