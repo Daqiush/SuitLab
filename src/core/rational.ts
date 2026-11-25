@@ -83,3 +83,105 @@ export function rationalDefenceCards(
     return true;
   });
 }
+
+/** Declarer tricks for `plan` when `seat` plays `card` in every position. */
+function planVector(
+  positions: readonly RationalPosition[],
+  seat: Seat,
+  card: Card,
+  plan: Plan,
+): number[] {
+  return positions.map((position) => outcomeAfterDefence(position, seat, card, plan));
+}
+
+/**
+ * Mutual (hedged) rationality (HANDOFF §13.21): the declarer's plans and the
+ * defender's cards define each other, so iterate the dominance operator to its
+ * greatest fixed point.
+ *
+ *   R_{k+1}(h,D) = cards of `seat` not strictly dominated w.r.t. Π_k
+ *   Π_{k+1}      = plans not strictly dominated w.r.t. R_{k+1}
+ *
+ * A plan is dominated when another plan leaves the declarer no worse against
+ * every (position, surviving defender card).
+ */
+export function hedgedRationality(
+  positions: readonly RationalPosition[],
+  seat: Seat,
+  plans: readonly Plan[],
+  rounds = 8,
+): { cards: Card[][]; plans: number[] } {
+  let livePlans = plans.map((_, i) => i);
+  let cards = positions.map((p) => cardsOf(p.hands[seat]));
+
+  for (let round = 0; round < rounds; round++) {
+    const live = livePlans.map((i) => plans[i]);
+    const nextCards = positions.map((p) => nonDominatedCards(p, seat, live));
+
+    // Vector of a plan over every (position, surviving card) pair.
+    const vectors = livePlans.map((index) =>
+      positions.flatMap((p, i) =>
+        nextCards[i].map((card) => outcomeAfterDefence(p, seat, card, plans[index])),
+      ),
+    );
+    const nextLive = livePlans.filter((_, a) => {
+      const mine = vectors[a];
+      return !vectors.some((theirs, b) => {
+        if (a === b) return false;
+        let everywhere = true;
+        let strict = false;
+        for (let i = 0; i < mine.length; i++) {
+          if (theirs[i] > mine[i]) {
+            everywhere = false;
+            break;
+          }
+          if (theirs[i] < mine[i]) strict = true;
+        }
+        return everywhere && strict;
+      });
+    });
+
+    const stable =
+      nextLive.length === livePlans.length &&
+      nextCards.every((set, i) => set.length === cards[i].length);
+    livePlans = nextLive.length > 0 ? nextLive : livePlans;
+    cards = nextCards;
+    if (stable) break;
+  }
+
+  return { cards, plans: livePlans };
+}
+
+/** Cards of `seat` in `position` not strictly dominated against `plans`. */
+function nonDominatedCards(
+  position: RationalPosition,
+  seat: Seat,
+  plans: readonly Plan[],
+): Card[] {
+  const legal = cardsOf(position.hands[seat]);
+  if (legal.length <= 1) return legal;
+  const outcomes = new Map<Card, number[]>();
+  for (const card of legal) {
+    outcomes.set(
+      card,
+      plans.map((plan) => outcomeAfterDefence(position, seat, card, plan)),
+    );
+  }
+  return legal.filter((card) => {
+    const mine = outcomes.get(card)!;
+    return !legal.some((other) => {
+      if (other === card) return false;
+      const theirs = outcomes.get(other)!;
+      let everywhere = true;
+      let strict = false;
+      for (let i = 0; i < mine.length; i++) {
+        if (theirs[i] > mine[i]) {
+          everywhere = false;
+          break;
+        }
+        if (theirs[i] < mine[i]) strict = true;
+      }
+      return everywhere && strict;
+    });
+  });
+}
