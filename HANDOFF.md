@@ -447,6 +447,22 @@ follow(view: PublicView, seat: Seat): Card | null;
 
 前两次移植失败的直接原因就是这个硬编码：它吞掉了 line B 的"北家自己领 A"，使 **B 恒等于 A**，也让 line A 的出牌次序在两种读法之间漂移。
 
+### 13.12 2026-11-25 第三次对照器尝试（仍失败，已删除）
+
+按 13.11 的结论重写：领出改为计划的决策（`lead(view, leader) -> {fromNorth, card}`，北家可自己领出或免费交南家），其余沿用共享的 `resolveTrick`/`nextLead`。结果仍不对，而且**明牌算例依旧算错**：
+
+```
+明牌算例（南北握顶 5 张、计划简单）：应为 5 墩，实得 3 墩
+K43/2  ours A1 B2  vs A7 B2      43/K2  ours A1 B7  vs A1 B6
+432/K  ours A7 B7  vs A6 B6      4/K32  ours A1 B2  vs A2 B2
+（16 行中 15 行不符）
+```
+
+**关键新证据**：完全明牌、无隐藏分布、计划只需"出最低/出最高"的算例都算错 → 故障不在 A/B 语义、不在 `entries`，而在**基础控制流**。三次尝试都翻在同一处，最可疑的是 `nextLead(winner, north, south, entries)` 的契约被我理解错了（缺门时是否 `stuck`、`entries` 的单位与消耗时机）。
+
+**下一位的第一件事**：先给 `src/core/rules.ts` 的 `resolveTrick` / `nextLead` 写**单张牌级别的单元测试**——每种赢家（N/S/W/E）× 手牌剩余（有牌 / 缺门）× entries（0 / 1 / ∞），断言 `{leader, entries, stuck}`。把这两个原语钉死后再重建对照器，并且**先用"明牌 5 墩"算例验收**，再上 16 行表。
+
+
 
 
 
