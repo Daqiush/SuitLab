@@ -430,6 +430,12 @@ export class LineSolver {
     return sum;
   }
 
+  /** Weight share of a belief inside the opening total (the ledger's `mass`). */
+  massOf(belief: readonly number[]): number {
+    if (this.total === 0) return 0;
+    return this.weightOf(belief) / this.total;
+  }
+
   private frontierValue(belief: number[], state: LineState): number {
     const frontier = this.frontierSearch(belief, state);
     let best = 0;

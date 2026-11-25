@@ -165,6 +165,13 @@ export class Game {
   measuredRate: number | null = null;
   /** Rate the current move started from, for the deviation message. */
   private pendingRateBase: number | null = null;
+  /**
+   * Cumulative mistake-deduction ledger (HANDOFF §13.19): starts at the problem
+   * rate and loses `mass × (best − chosen)` on each declarer card, where `mass`
+   * is the current belief's share of the opening weight. Tied-optimal cards
+   * deduct nothing, so it never falls merely because layouts were excluded.
+   */
+  private ledger: number | null = null;
 
   /**
    * Tie-branch bookkeeping. Whenever the defence (or the resulting
@@ -208,6 +215,7 @@ export class Game {
     this.message = '';
     this.refutation = null;
     this.deviation = null;
+    this.ledger = this.problem.successRate;
     this.awaitingClear = false;
     this.trickLeader = this.problem.openingLeader;
     this.tricks = [];
@@ -504,6 +512,11 @@ export class Game {
 
     const { wins } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
     const bestWins = this.bestRate() * Math.max(this.consistent.length, 1);
+    // Mistake ledger: deduct `mass × (best − chosen)` over the belief in play.
+    const scale = Math.max(this.consistent.length, 1);
+    const mass = this.line.massOf(this.consistent);
+    const gap = bestWins / scale - wins / scale;
+    this.ledger = Math.max(0, (this.ledger ?? this.problem.successRate) - mass * gap);
     // Even when no layout can still reach the target the deal is played out:
     // the verdict is only given once the suit is finished (or North runs out
     // of entries with a void South), never on a single intermediate card.
@@ -702,17 +715,13 @@ export class Game {
    * The UI runs this in the solver worker; `measuredRate` caches the answer.
    */
   measureRate(): number {
-    return this.line.rateAlongPath(
-      this.exposedPath,
-      this.initialStateForLine(),
-      this.defenderClassOf(),
-    );
+    return this.ledger ?? this.problem.successRate;
   }
 
   view(): GameView {
     // The metric depends only on the exposed path and the surviving layouts, so
     // it stays valid while a finished trick waits to be collected.
-    const bestWinRate = this.measuredRate ?? 0;
+    const bestWinRate = this.measureRate();
     return {
       north: this.north,
       south: this.south,
