@@ -552,6 +552,32 @@ K43/2  ours A1 B2  vs A7 B2      43/K2  ours A1 B7  vs A1 B6
 
 **回归测试（先写、先失败，正好证明当前实现有偏）**：AKT83/5 目标 4——出 北3 后被判并列最优，**指标不应下降**；并断言"被排除分布按 π 的原始成败计入"。
 
+### 13.18 2026-11-26 更正 13.17 的结论 + 新发现 options() 顺序依赖
+
+按 13.17 写完测试后，用引擎把这几个"最优"**分开**查，13.17 里"指标下降 = 实现有偏"的结论**不成立**：
+
+```
+(a) 本节点局部最优：N3 = NK = NA = 28.0994%，optimal=true   （在"西亮 J"后的信念下并列最优）
+(b) 全局路线：强制"西亮 J 时选北3"后，指标 8.8820% < 开局整体最优 14.2112%
+    => 不存在任何"开局整体最优"的完整路线会在西亮 J 时选北3
+```
+
+**所以指标从 14.21% 掉到 8.88% 是合理结果**（局部并列最优 ≠ 属于全局最优路线；两者比较范围不同），不是缺陷。`tests/game-metric-scope.test.ts` 已按 (a)/(b)/(c) 三项分开钉住；13.17 原来的 `it.fails`"不应下降"已删除。
+
+**新发现的真 bug（已用 `it.fails` 钉住）**：`game.options()` 的 `optimal` 标志**依调用顺序而变**：
+
+```
+冷调用 options()        : 8:Y T:Y 3:n K:n A:n   ← 错（把 ♠8/♠T 当最优）
+先调 bestRate() 之后    : 3:Y K:Y A:Y 8:n T:n   ← 对
+先调 measureRate() 之后 : 8:Y T:Y 3:n K:n A:n   ← 又错
+```
+
+在测试上下文里（多个 Game 先后创建），即便预热 `bestRate()` 后仍错 → 怀疑 `line.ts` 的前沿 memo / `forcedPath` 上下文在 `rateAlongPath`（强制路线，见 `measureRate`）与 `probabilityFor`（无强制路线）之间**共用而未区分键**，导致跨求值污染。这会让 UI 的"最优"徽章按渲染顺序显示错牌。
+
+- 我试过给 `evaluateNsMove` 的状态补 `tricksPlayed`（与 `currentNodeState` 对齐）：**没修好，且让 `measureRate` 路径也变错**，已回退。
+- **下一步**：查 `line.ts` 的前沿 memo 键与 `forcedPath`/`cardClass`/`exposedBudget` 的存放方式，确保"强制路线求值"与"普通求值"互不污染；修好后把 `game-metric-scope.test.ts` 里两个 `it.fails` 翻正。
+
+
 
 
 
