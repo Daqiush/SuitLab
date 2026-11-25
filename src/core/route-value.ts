@@ -20,6 +20,8 @@ export interface PublicView {
   tricksNS: number;
   north: number;
   south: number;
+  /** Remaining North entries — observable state a plan may key on. */
+  entries: number;
   /** Every card played so far, in order (the plan may not see the defenders' holdings). */
   played: number[];
   /** Completed tricks, oldest first (null = that seat discarded / was void). */
@@ -80,6 +82,7 @@ const viewOf = (pos: Position): PublicView => ({
   tricksNS: pos.tricksNS,
   north: pos.hands[NORTH],
   south: pos.hands[SOUTH],
+  entries: pos.entries,
   played: [...pos.played],
   tricks: pos.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
 });
