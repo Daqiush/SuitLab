@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { hand, handText } from '../src/core/cards';
 import { SOUTH, WEST, EAST } from '../src/core/dd';
 import { opponentLayouts } from '../src/core/problem';
 import { extractPlan } from '../src/core/plan-extract';
+import { recoverDeclarerRoute } from '../src/core/plan-recover';
 import { routeValue } from '../src/core/route-value';
 
 /**
@@ -50,15 +51,34 @@ describe('coarse vs fine memo (AT98 | K432, target 4)', () => {
     expect(coarse.memoSize).toBeLessThan(fine.memoSize / 10);
   });
 
-  it.fails('coarse route replays identically — phase 2 (recover) not written yet', () => {
-    const coarse = extract(true);
+  it('the recovery entry returns complete/score/reached and its plan replays strictly', () => {
+    const { complete, score, reached, plan } = recoverDeclarerRoute({
+      layouts: LAYOUTS.map(([west, east, weight]) => ({
+        hands: [hand('K432'), hand(west), hand('AT98'), hand(east)],
+        weight,
+      })),
+      start: {
+        leader: SOUTH,
+        trick: [],
+        tricksNS: 0,
+        entries: Number.POSITIVE_INFINITY,
+        played: [],
+        tricks: [],
+      },
+      target: 4,
+    });
+
+    expect(complete).toBe(true);
+    expect(score).toBeCloseTo(5.66, 5);
+    expect(reached).toEqual([true, true, false]);
+
     LAYOUTS.forEach(([west, east], i) => {
       const replay = routeValue(
         [hand('K432'), hand(west), hand('AT98'), hand(east)],
-        coarse.plan,
+        plan,
         { target: 4, northEntries: Number.POSITIVE_INFINITY },
       );
-      expect(replay.reached, `layout ${west}|${east}`).toBe(coarse.reached[i]);
+      expect(replay.reached, `layout ${west}|${east}`).toBe(reached[i]);
     });
   });
 });
@@ -91,3 +111,4 @@ describe('coarse vs fine memo (AT98 | K432, target 4)', () => {
     // would discard sub-vectors the parent may need to compose the target.
     expect(frontiers.some((vs) => new Set(vs.map((v) => v.join(','))).size > 1)).toBe(true);
   });
+
