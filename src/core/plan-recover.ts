@@ -14,6 +14,7 @@ import { cardsOf, type Card } from './cards';
 import { NORTH, SOUTH, type Seat } from './dd';
 import { nextLead, resolveTrick } from './rules';
 import { coarseStateKeyOf, extractPlan, type ExtractInput } from './plan-extract';
+import type { Plan } from './route-value';
 
 interface Action {
   fromNorth: boolean;
@@ -94,8 +95,14 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 
 export interface RecoverResult {
   route: Map<string, Action>;
-  /** false while defender nodes are not recorded (next slice). */
+  /** true only when every legal defensive branch was recovered. */
   complete: boolean;
+  /** Strict plan over the recovered route: a missing key throws, no fallback. */
+  plan: Plan;
+  /** Weighted success of the chosen route (from the coarse value search). */
+  score: number;
+  /** Reached flag per input layout. */
+  reached: boolean[];
 }
 
 export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
@@ -289,5 +296,19 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
   };
 
   const complete = walk(start, want);
-  return { route, complete };
+
+  const plan: Plan = {
+    lead(view) {
+      const action = route.get(fineRouteKey(view));
+      if (!action) throw new Error('recovered route lacks a lead key');
+      return { fromNorth: action.fromNorth, card: action.card };
+    },
+    follow(view) {
+      const action = route.get(fineRouteKey(view));
+      if (!action) throw new Error('recovered route lacks a follow key');
+      return action.card;
+    },
+  };
+
+  return { route, complete, plan, score: extracted.score, reached: extracted.reached };
 }
