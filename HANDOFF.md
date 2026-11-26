@@ -926,3 +926,43 @@ interface Entry {
 粗键：memoSize    32,524 | 峰值   53.8MB | extract-qj 0.37s | 重放失败 ✗（见证跨历史复用）
 两者得分均为 5.66
 ```
+
+### 13.38 阶段 2 恢复算法（可直接落地）
+
+阶段 1 只算/缓存**值**（粗键 → 结果向量）；阶段 2 **不复用见证**，从根选中的向量 `want` 向下追溯，动作键按**真实历史**生成。
+
+```
+recover(node, want):
+  if 终局:           assert(want == terminalVector(node)); return
+  if 本墩已满:        recover(advance(node), want); return      // 推进无决策
+  seat = seatAt(leader, trick.length)
+
+  if 庄家节点:
+    for action in legalActions(node):            // 含领出/交接领出/进手领出
+      child = advance(node, action)
+      if value(child) == want:                   // 阶段 1 的值（粗键缓存）
+        route.set(fineKey(node, 实际历史), action)
+        recover(child, want)
+        return
+    throw "无动作能产生该向量"
+
+  else:                                          // 防守节点
+    cards = legalCards(node)                     // 含该家缺门时的 null
+    vecs[card] = value(advance(node, card))
+    // 目标向量必须恰好是"逐布局取较差"的结果：
+    //   want[L] == 1  → 每张牌的 child 在该布局都必须是 1
+    //   want[L] == 0  → 至少一张牌的 child 在该布局是 0
+    for card in cards:
+      pick[card] = 任一满足上述约束的 child 向量
+        // 对 want[L]==1 的布局必须取 1；want[L]==0 的可取 0（若该牌承担"打掉"）
+      recover(advance(node, card), pick[card])   // 该分支的键按该分支历史生成
+    return
+```
+
+**要点**：
+
+- **不得**对每个防守分支单独取局部最高分——必须整组满足"组合后逐布局取较差 == want"；
+- **可达路径**覆盖该计划下**所有合法防守观察分支**（每个 `card` 都要恢复），不只一次实战路径；
+- 键一律用 `fineKey(node, 实际历史)` = 现有 `viewKey` 的细粒度公开键；阶段 1 的粗键**只用于查值**，不参与查表。
+
+**验收（§13.36 三条 + §13.37 第四条）**：Q/J 的 5.66；输出 `Plan` 逐布局 `routeValue` 重放一致；同一粗状态经不同公开历史到达；粗/细**完整结果向量**同值。全过后才考虑 `coarseMemo` 默认启用。
