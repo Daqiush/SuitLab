@@ -118,14 +118,22 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
   };
 
   /**
+   * The one place a child node is generated (HANDOFF §13.42): a lead — including
+   * the free hand-over to South — moves the lead to the hand that played. Both
+   * `childVectors()` and `walk()` must go through this, or their states diverge.
+   */
+  const childOf = (node: Node, seat: Seat, card: Card | null): Node => {
+    const played = play(node, seat, card);
+    return node.trick.length === 0 ? { ...played, leader: seat } : played;
+  };
+
+  /**
    * Complete value frontier of the child reached by `card`, mirroring phase 1:
    * a finished trick is advanced before anything is cached, and a terminal
    * position is answered directly instead of being looked up.
    */
   const childVectors = (node: Node, seat: Seat, card: Card | null): Int8Array[] | null => {
-    const played = play(node, seat, card);
-    // A lead (including the free hand-over) moves the lead, exactly as phase 1.
-    let child: Node = node.trick.length === 0 ? { ...played, leader: seat } : played;
+    let child = childOf(node, seat, card);
     while (child.trick.length === 4) {
       const next = advance(child);
       if (next === null) return null; // stuck: phase 1 returns the terminal value
@@ -187,7 +195,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
         // Any sub-vector that composes the target — not just the child's best.
         if (vectors.some((v) => v.join(',') === target)) {
           route.set(fineKey(node), { fromNorth: cand.seat === NORTH, card: cand.card });
-          return walk(play(node, cand.seat, cand.card), target);
+          return walk(childOf(node, cand.seat, cand.card), target);
         }
       }
       return false;
@@ -257,7 +265,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     if (!search(0)) return false;
 
     for (let k = 0; k < cardOptions.length; k++) {
-      const ok = walk(play(node, seat, cardOptions[k]), pick[k]!.join(','));
+      const ok = walk(childOf(node, seat, cardOptions[k]), pick[k]!.join(','));
       if (!ok) return false;
     }
     return true;

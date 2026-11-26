@@ -43,7 +43,7 @@ function strictPlan(route: Map<string, { fromNorth: boolean; card: number }>): P
 }
 
 describe('recovered route on the Q/J three layouts', () => {
-  it.fails('is complete and replays to the 5.66 result (WIP: Q/J branches not fully recovered)', () => {
+  it('is complete and replays to the 5.66 result', () => {
     const { route, complete } = recoverDeclarerRoute(QJ);
     expect(complete).toBe(true);
 
@@ -63,7 +63,7 @@ describe('recovered route on the Q/J three layouts', () => {
     expect(score).toBeCloseTo(5.66, 5);
   });
 
-  it.fails('keys every decision from this route and never falls back (WIP)', () => {
+  it('keys every decision from this route and never falls back', () => {
     const { route } = recoverDeclarerRoute(QJ);
     expect(route.size).toBeGreaterThan(0);
     // Replaying with a strict plan already proves no key is missing; here we
