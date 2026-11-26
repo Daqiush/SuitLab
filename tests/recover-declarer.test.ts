@@ -31,7 +31,7 @@ describe('declarer-only route recovery (WIP slice 2)', () => {
     expect(result.route.size).toBeGreaterThan(0);
   });
 
-  it.fails('reports complete on a branch-free position (WIP: some defensive branch still fails)', () => {
+  it('reports complete on a branch-free position', () => {
     const result = recoverDeclarerRoute(SMALL);
     expect(result.complete).toBe(true);
   });

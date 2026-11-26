@@ -153,11 +153,25 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
 
   const walk = (node: Node, target: string): boolean => {
     if (node.trick.length === 4) {
+      const resolved = resolveTrick(node.leader, node.trick)!;
+      const settled: Node = {
+        ...node,
+        trick: [],
+        tricksNS: node.tricksNS + (resolved.nsTrick ? 1 : 0),
+      };
       const next = advance(node);
-      return next === null ? true : walk(next, target);
+      // `stuck` loses every remaining trick: check the settled vector rather
+      // than skipping the comparison.
+      if (next === null) return terminalVector(settled).join(',') === target;
+      return walk(next, target);
     }
     const alive = node.hands.find((h) => h !== null);
     if (!alive) return true;
+    // Same terminal rule as `childVectors`: once the trick is over and both
+    // declarer hands are empty there is no decision left to trace.
+    if (node.trick.length === 0 && alive[NORTH] === 0 && alive[SOUTH] === 0) {
+      return terminalVector(node).join(',') === target;
+    }
 
     const seat = seatAt(node.leader, node.trick.length);
     const candidates: { seat: Seat; card: Card }[] = [];
@@ -183,9 +197,14 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     // that the per-layout worse result of the whole group is exactly the parent
     // vector, then recurse along every branch with its own sub-vector. Taking a
     // single branch's best would be the Q/J mistake.
-    const cardOptions: (Card | null)[] = [...cardsOf(alive[seat])];
+    const cardSet = new Set<Card>();
     let anyVoid = false;
-    for (const h of node.hands) if (h !== null && h[seat] === 0) anyVoid = true;
+    for (const h of node.hands) {
+      if (h === null) continue;
+      for (const card of cardsOf(h[seat])) cardSet.add(card);
+      if (h[seat] === 0) anyVoid = true;
+    }
+    const cardOptions: (Card | null)[] = [...cardSet];
     if (anyVoid) cardOptions.push(null);
 
     const perCard = cardOptions.map((card) => childVectors(node, seat, card));
