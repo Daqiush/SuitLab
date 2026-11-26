@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
 import { NORTH } from '../src/core/dd';
 import type { ExtractInput } from '../src/core/plan-extract';
@@ -15,8 +15,7 @@ import { routeValue } from '../src/core/route-value';
  *
  * The fine key is
  *   leader|trick|tricksNS|entries|north|south|played|tricks
- * so its first six fields are the position and the last two are the history: the
- * collision shows up as two keys sharing the first six fields.
+ * so its first six fields are the position and the last two are the history.
  */
 const COLLIDE: ExtractInput = {
   layouts: [{ hands: [hand('2'), hand('43'), hand('AKQ'), hand('65')], weight: 1 }],
@@ -50,14 +49,13 @@ describe('same position reached through two differing public histories', () => {
     }
   });
 
-  it.fails('replays strictly on the layout (WIP: leader fix unverified)'), () => {
+  it('replays strictly on the layout from the correct leader', () => {
     const { plan, reached } = recoverDeclarerRoute(COLLIDE);
     const replay = routeValue(COLLIDE.layouts[0].hands, plan, {
       target: 2,
       northEntries: Number.POSITIVE_INFINITY,
+      leader: NORTH,
     });
     expect(replay.reached).toBe(reached[0]);
   });
 });
-
-
