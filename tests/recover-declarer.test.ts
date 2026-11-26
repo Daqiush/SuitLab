@@ -58,4 +58,45 @@ describe('declarer-only route recovery (WIP slice 2)', () => {
     expect(replay.tricks).toBe(2);
     expect(replay.reached).toBe(true);
   });
+
+  it('recovers across layouts whose defender cards differ (union + void branch)', () => {
+    const multi: ExtractInput = {
+      layouts: [
+        { hands: [hand('QJ'), hand('2'), hand('AK'), hand('3')], weight: 1 },
+        { hands: [hand('QJ'), hand('3'), hand('AK'), hand('2')], weight: 1 },
+        { hands: [hand('QJ'), hand('23'), hand('AK'), hand('')], weight: 1 }, // East void
+      ],
+      start: {
+        leader: SOUTH,
+        trick: [],
+        tricksNS: 0,
+        entries: Number.POSITIVE_INFINITY,
+        played: [],
+        tricks: [],
+      },
+      target: 2,
+    };
+    const { route, complete } = recoverDeclarerRoute(multi);
+    expect(complete).toBe(true);
+
+    const plan: Plan = {
+      lead(view) {
+        const action = route.get(fineRouteKey(view));
+        if (!action) throw new Error('missing lead key');
+        return { fromNorth: action.fromNorth, card: action.card };
+      },
+      follow(view) {
+        const action = route.get(fineRouteKey(view));
+        if (!action) throw new Error('missing follow key');
+        return action.card;
+      },
+    };
+    for (const layout of multi.layouts) {
+      const replay = routeValue(layout.hands, plan, {
+        target: 2,
+        northEntries: Number.POSITIVE_INFINITY,
+      });
+      expect(replay.reached).toBe(true);
+    }
+  });
 });
