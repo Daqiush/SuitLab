@@ -47,6 +47,17 @@ describe('same position reached through two differing public histories', () => {
     for (const keys of collisions) {
       expect(new Set(keys).size).toBe(keys.length);
     }
+
+    // Explicit meaning of the acceptance: within a colliding group the position
+    // fields (leader|trick|tricksNS|entries|north|south) are *identical* — that
+    // is what the coarse state key is built from — while the history fields
+    // (played|tricks) differ. A coarse cache may therefore supply values only.
+    const pair = collisions[0];
+    const fields = (key: string) => key.split('|');
+    const a = fields(pair[0]);
+    const b = fields(pair[1]);
+    expect(a.slice(0, 6)).toEqual(b.slice(0, 6)); // same coarse-relevant position
+    expect(a.slice(6)).not.toEqual(b.slice(6)); // different real history
   });
 
   it('replays strictly on the layout from the correct leader', () => {
