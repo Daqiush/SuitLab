@@ -50,7 +50,7 @@ describe('same position reached through two differing public histories', () => {
     }
   });
 
-  it.fails('replays strictly on the layout (WIP: this route still misses a lead key)', () => {
+  it.fails('replays strictly on the layout (WIP: leader fix unverified)'), () => {
     const { plan, reached } = recoverDeclarerRoute(COLLIDE);
     const replay = routeValue(COLLIDE.layouts[0].hands, plan, {
       target: 2,
@@ -59,4 +59,5 @@ describe('same position reached through two differing public histories', () => {
     expect(replay.reached).toBe(reached[0]);
   });
 });
+
 
