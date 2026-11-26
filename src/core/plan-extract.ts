@@ -118,12 +118,25 @@ function keyOfView(v: {
  * memo keys. Route witnesses must never be reused across histories — phase 2
  * regenerates the action keys from the real history.
  */
-function stateKey(node: Node): string {
-  const hands = node.hands.map((h) => (h === null ? 'x' : h.join('.'))).join('|');
-  const trick = node.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
-  return `${hands}#${node.leader}|${trick}|${node.tricksNS}|${node.entries}`;
+/**
+ * Coarse decision-state key, usable from outside the module: recovery queries
+ * the phase-1 value frontiers by exactly this key.
+ */
+export function coarseStateKeyOf(
+  hands: (number[] | null)[],
+  leader: Seat,
+  trick: (Card | null)[],
+  tricksNS: number,
+  entries: number,
+): string {
+  const mask = hands.map((h) => (h === null ? 'x' : h.join('.'))).join('|');
+  const cards = trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
+  return `${mask}#${leader}|${cards}|${tricksNS}|${entries}`;
 }
-export { stateKey as coarseStateKey };
+
+function stateKey(node: Node): string {
+  return coarseStateKeyOf(node.hands, node.leader, node.trick, node.tricksNS, node.entries);
+}
 
 function viewKey(node: Node): string {
   const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];

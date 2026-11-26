@@ -1,29 +1,19 @@
 /**
- * WIP slice 2 — NOT yet a correct basis for route recovery (HANDOFF §13.40).
+ * WIP slice 3 (HANDOFF §13.40): phase-2 route recovery, declarer nodes only.
  *
- * Two known interface defects, to be fixed before the defender-node work:
- *   1. it patches eliminated layouts back with their original cards instead of
- *      keeping the `-1` "not in this branch" marker;
- *   2. it asks `extractPlan` for each child's own top-scoring vector, but the
- *      parent may need a sub-vector that is not locally best yet composes the
- *      target with the other defensive branches — the Q/J mistake.
- * Use `extractPlan({ returnFrontiers: true })` and search the child's *complete*
- * frontier instead.
+ * Rewritten to use the real basis: the phase-1 *complete* value frontier, queried
+ * by coarse decision state (`extractPlan({ returnFrontiers: true })`). It never
+ * patches eliminated layouts back — a layout outside a branch keeps its `-1` —
+ * and it looks for a sub-vector that composes the target even when that
+ * sub-vector is not the child's own top score (the Q/J mistake).
  *
- * Runs a value-only search (coarse key) and then traces down from the chosen
- * outcome vector. At declarer nodes it finds an action whose child can still
- * produce the target vector and records it under the *fine* public key generated
- * from the real history. Defender nodes are walked (every legal card, including
- * the void null) but deliberately NOT recorded yet — that is slice 3.
- *
- * This module is self-contained so the verified default path in `plan-extract`
- * keeps working while the recovery is finished.
+ * Defender branches are walked but not recorded yet; `complete` stays false.
  */
 
 import { cardsOf, type Card } from './cards';
 import { NORTH, SOUTH, type Seat } from './dd';
 import { nextLead, resolveTrick } from './rules';
-import { extractPlan, type ExtractInput } from './plan-extract';
+import { coarseStateKeyOf, extractPlan, type ExtractInput } from './plan-extract';
 
 interface Action {
   fromNorth: boolean;
@@ -43,7 +33,7 @@ interface Node {
 const isDeclarer = (seat: Seat): boolean => seat === NORTH || seat === SOUTH;
 const seatAt = (leader: Seat, offset: number): Seat => ((leader + offset) % 4) as Seat;
 
-/** Fine public key — same shape as the extractor's replay key. */
+/** Fine public key — the key the replaying `Plan` looks up. */
 function fineKey(node: Node): string {
   const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];
   const trick = node.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
@@ -72,20 +62,18 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 
 export interface RecoverResult {
   route: Map<string, Action>;
-  /** false while defender nodes are not recorded (slice 3 pending). */
+  /** false while defender nodes are not recorded (next slice). */
   complete: boolean;
 }
 
-/**
- * Recover the declarer's actions for the route the extractor scores highest,
- * keyed by the real public history. `complete` is false until defender branches
- * are recorded too.
- */
 export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
-  // The chosen outcome vector comes from the regular extractor (values are the
-  // same under either memo — verified in tests/extract-memo.test.ts).
-  const chosen = extractPlan({ ...input, coarseMemo: true }).reached;
-  const want = chosen.map((r) => (r ? 1 : 0));
+  const extracted = extractPlan({
+    ...input,
+    coarseMemo: true,
+    returnFrontiers: true,
+  });
+  const frontiers = extracted.frontiers ?? new Map<string, Int8Array[]>();
+  const want = extracted.reached.map((r) => (r ? 1 : 0)).join(',');
 
   const route = new Map<string, Action>();
   const start: Node = {
@@ -98,76 +86,64 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
   };
 
-  /** Objective value of the child reached by `action`/`card` — from the extractor. */
-  const childVector = (node: Node, seat: Seat, card: Card | null): number[] | null => {
+  /** Complete value frontier of the child reached by `card`, or null if absent. */
+  const childVectors = (node: Node, seat: Seat, card: Card | null): Int8Array[] | null => {
     const child = play(node, seat, card);
-    const alive = child.hands.filter((h) => h !== null);
-    if (alive.length === 0) return null;
-    // Re-extract from this child with the same layouts; cheap on small positions.
-    const layouts = input.layouts.map((l, i) => ({
-      hands: child.hands[i] ?? l.hands,
-      weight: l.weight,
-    }));
-    const res = extractPlan({
-      layouts,
-      start: {
-        leader: child.leader,
-        trick: child.trick,
-        tricksNS: child.tricksNS,
-        entries: child.entries,
-        played: child.played,
-        tricks: child.tricks,
-      },
-      target: input.target,
-      coarseMemo: true,
-    });
-    return res.reached.map((r) => (r ? 1 : 0));
+    if (child.hands.every((h) => h === null)) return null;
+    const key = coarseStateKeyOf(child.hands, child.leader, child.trick, child.tricksNS, child.entries);
+    return frontiers.get(key) ?? null;
   };
 
-  const walk = (node: Node, target: number[]): boolean => {
+  /** Advance a finished trick deterministically (no decision to record). */
+  const advance = (node: Node): Node | null => {
+    const resolved = resolveTrick(node.leader, node.trick)!;
+    const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
+    const alive = node.hands.find((h) => h !== null)!;
+    const lead = nextLead(resolved.winner, alive[NORTH], alive[SOUTH], node.entries);
+    const tricks = [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
+    if (lead.stuck) return null;
+    return { ...node, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks };
+  };
+
+  const walk = (node: Node, target: string): boolean => {
     if (node.trick.length === 4) {
-      const resolved = resolveTrick(node.leader, node.trick)!;
-      const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
-      const alive = node.hands.find((h) => h !== null)!;
-      const lead = nextLead(resolved.winner, alive[NORTH], alive[SOUTH], node.entries);
-      const tricks = [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
-      if (lead.stuck) return true;
-      return walk(
-        { ...node, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks },
-        target,
-      );
+      const next = advance(node);
+      return next === null ? true : walk(next, target);
     }
     const alive = node.hands.find((h) => h !== null);
     if (!alive) return true;
 
     const seat = seatAt(node.leader, node.trick.length);
+    const candidates: { seat: Seat; card: Card }[] = [];
+    for (const card of cardsOf(alive[seat])) candidates.push({ seat, card });
+    if (seat === NORTH && node.trick.length === 0 && alive[SOUTH] !== 0) {
+      for (const card of cardsOf(alive[SOUTH])) candidates.push({ seat: SOUTH, card });
+    }
 
     if (isDeclarer(seat)) {
-      const cards: { action: Action; seat: Seat }[] = [];
-      for (const card of cardsOf(alive[seat])) {
-        cards.push({ action: { fromNorth: seat === NORTH, card }, seat });
-      }
-      for (const cand of cards) {
-        const v = childVector(node, cand.seat, cand.action.card);
-        if (v && v.join(',') === target.join(',')) {
-          route.set(fineKey(node), cand.action);
-          return walk(play(node, cand.seat, cand.action.card), target);
+      for (const cand of candidates) {
+        const vectors = childVectors(node, cand.seat, cand.card);
+        if (!vectors) continue;
+        // Any sub-vector that composes the target — not just the child's best.
+        if (vectors.some((v) => v.join(',') === target)) {
+          route.set(fineKey(node), { fromNorth: cand.seat === NORTH, card: cand.card });
+          return walk(play(node, cand.seat, cand.card), target);
         }
       }
       return false;
     }
 
-    // Defender node (slice 3 will record here): walk the branch that can still
-    // produce the target; nothing is written to the route yet.
-    const options: (Card | null)[] = [];
-    for (const card of cardsOf(alive[seat])) options.push(card);
+    // Defender node: next slice must satisfy the combined per-layout min exactly.
+    const options: Card[] = [...cardsOf(alive[seat])];
     for (const card of options) {
-      const v = childVector(node, seat, card);
-      if (v && v.join(',') === target.join(',')) return walk(play(node, seat, card), target);
+      const vectors = childVectors(node, seat, card);
+      if (vectors?.some((v) => v.join(',') === target)) {
+        return walk(play(node, seat, card), target);
+      }
     }
     return false;
   };
 
-  const complete = walk(start, want);
+  walk(start, want);
   return { route, complete: false };
 }
