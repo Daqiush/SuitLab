@@ -44,7 +44,17 @@ export function fineRouteKey(v: {
   played: number[];
   tricks: { leader: Seat; cards: (Card | null)[] }[];
 }): string {
-  const trick = v.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
+  const trick = v.trick
+    .map((c) => {
+      if (c === null) return 'x'; // a legal void discard
+      if (c === undefined) {
+        // `undefined` is never a legal state: it means the caller played an
+        // illegal card or a state transition lost the trick slot.
+        throw new Error('fineRouteKey: undefined card in trick (state transition bug)');
+      }
+      return c.toString(36);
+    })
+    .join(',');
   const tricks = v.tricks
     .map((t) => `${t.leader}:${t.cards.map((c) => (c === null ? 'x' : c)).join(',')}`)
     .join(';');
@@ -189,6 +199,13 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     }
 
     if (isDeclarer(seat)) {
+      // A void declarer discards automatically (HANDOFF §13.44): it is not a
+      // choice, so it is never recorded — exactly as the extractor's value
+      // search does. Without this, following void yields no candidates and the
+      // walk aborts.
+      if (node.trick.length !== 0 && alive[seat] === 0) {
+        return walk(childOf(node, seat, null), target);
+      }
       for (const cand of candidates) {
         const vectors = childVectors(node, cand.seat, cand.card);
         if (!vectors) continue;

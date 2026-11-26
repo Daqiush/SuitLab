@@ -43,7 +43,7 @@ function strictPlan(route: Map<string, { fromNorth: boolean; card: number }>): P
 }
 
 describe('recovered route on AKT83 | 5 (long/short hands)', () => {
-  it.fails('is complete and matches an independent re-extraction (WIP: AKT83|5 lead key missing)', () => {
+  it('is complete and matches an independent re-extraction', () => {
     const { route, complete } = recoverDeclarerRoute(AKT);
     expect(complete).toBe(true);
 
@@ -59,7 +59,7 @@ describe('recovered route on AKT83 | 5 (long/short hands)', () => {
     expect(direct.route.size).toBe(route.size);
   });
 
-  it.fails('replays the South-void discards without needing a fallback (WIP)', () => {
+  it('replays the South-void discards without needing a fallback', () => {
     const { route } = recoverDeclarerRoute(AKT);
     const plan = strictPlan(route);
     const results = AKT.layouts.map(
@@ -74,4 +74,5 @@ describe('recovered route on AKT83 | 5 (long/short hands)', () => {
     expect(results.every((t) => t >= 0)).toBe(true);
   });
 });
+
 
