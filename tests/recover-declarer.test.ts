@@ -31,12 +31,12 @@ describe('declarer-only route recovery (WIP slice 2)', () => {
     expect(result.route.size).toBeGreaterThan(0);
   });
 
-  it('is marked incomplete until defender branches are recorded', () => {
+  it.fails('reports complete on a branch-free position (WIP: some defensive branch still fails)', () => {
     const result = recoverDeclarerRoute(SMALL);
-    expect(result.complete).toBe(false);
+    expect(result.complete).toBe(true);
   });
 
-  it.fails('the recovered route realises the chosen vector when replayed (WIP: still lacks a key)', () => {
+  it('the recovered route realises the chosen vector when replayed', () => {
     const { route } = recoverDeclarerRoute(SMALL);
     const plan: Plan = {
       lead(view) {

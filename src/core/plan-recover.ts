@@ -179,17 +179,71 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
       return false;
     }
 
-    // Defender node: next slice must satisfy the combined per-layout min exactly.
-    const options: Card[] = [...cardsOf(alive[seat])];
-    for (const card of options) {
-      const vectors = childVectors(node, seat, card);
-      if (vectors?.some((v) => v.join(',') === target)) {
-        return walk(play(node, seat, card), target);
+    // Defender node (HANDOFF §13.38): choose ONE sub-vector per legal card so
+    // that the per-layout worse result of the whole group is exactly the parent
+    // vector, then recurse along every branch with its own sub-vector. Taking a
+    // single branch's best would be the Q/J mistake.
+    const cardOptions: (Card | null)[] = [...cardsOf(alive[seat])];
+    let anyVoid = false;
+    for (const h of node.hands) if (h !== null && h[seat] === 0) anyVoid = true;
+    if (anyVoid) cardOptions.push(null);
+
+    const perCard = cardOptions.map((card) => childVectors(node, seat, card));
+    if (perCard.some((vectors) => vectors === null || vectors.length === 0)) return false;
+
+    const want = target.split(',').map(Number);
+    const pick = new Array<Int8Array | null>(cardOptions.length).fill(null);
+
+    /** Does this partial choice already contradict the parent vector? */
+    const consistent = (k: number): boolean => {
+      for (let i = 0; i < want.length; i++) {
+        let worst = -1;
+        let seen = false;
+        for (let j = 0; j <= k; j++) {
+          const v = pick[j];
+          if (!v || v[i] < 0) continue; // this branch does not carry layout i
+          seen = true;
+          worst = worst < 0 ? v[i] : Math.min(worst, v[i]);
+        }
+        if (!seen) continue;
+        if (worst !== want[i]) {
+          // 1 needs every branch at 1; 0 needs at least one branch at 0 (more
+          // branches may still supply it), so only over-strict cases fail here.
+          if (want[i] === 1 || worst === 0) return false;
+        }
       }
+      return true;
+    };
+
+    const search = (k: number): boolean => {
+      if (k === cardOptions.length) {
+        for (let i = 0; i < want.length; i++) {
+          let worst = -1;
+          for (const v of pick) {
+            if (!v || v[i] < 0) continue;
+            worst = worst < 0 ? v[i] : Math.min(worst, v[i]);
+          }
+          if (worst >= 0 && worst !== want[i]) return false;
+        }
+        return true;
+      }
+      for (const v of perCard[k]!) {
+        pick[k] = v;
+        if (consistent(k) && search(k + 1)) return true;
+        pick[k] = null;
+      }
+      return false;
+    };
+
+    if (!search(0)) return false;
+
+    for (let k = 0; k < cardOptions.length; k++) {
+      const ok = walk(play(node, seat, cardOptions[k]), pick[k]!.join(','));
+      if (!ok) return false;
     }
-    return false;
+    return true;
   };
 
-  walk(start, want);
-  return { route, complete: false };
+  const complete = walk(start, want);
+  return { route, complete };
 }
