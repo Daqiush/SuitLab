@@ -62,3 +62,32 @@ describe('coarse vs fine memo (AT98 | K432, target 4)', () => {
     });
   });
 });
+
+  it('exposes complete value frontiers with belief-split -1 markers', () => {
+    const res = extractPlan({
+      layouts: LAYOUTS.map(([west, east, weight]) => ({
+        hands: [hand('K432'), hand(west), hand('AT98'), hand(east)],
+        weight,
+      })),
+      start: {
+        leader: SOUTH,
+        trick: [],
+        tricksNS: 0,
+        entries: Number.POSITIVE_INFINITY,
+        played: [],
+        tricks: [],
+      },
+      target: 4,
+      coarseMemo: true,
+      returnFrontiers: true,
+    });
+    const frontiers: Int8Array[][] = [
+      ...(res.frontiers ?? new Map<string, Int8Array[]>()).values(),
+    ];
+    expect(frontiers.length).toBeGreaterThan(0);
+    // A layout absent from a branch must stay marked -1, not re-enter the solve.
+    expect(frontiers.some((vs) => vs.some((v) => v.includes(-1)))).toBe(true);
+    // Some state keeps several distinct vectors: taking only a child's own best
+    // would discard sub-vectors the parent may need to compose the target.
+    expect(frontiers.some((vs) => new Set(vs.map((v) => v.join(','))).size > 1)).toBe(true);
+  });

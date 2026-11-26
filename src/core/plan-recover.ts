@@ -1,5 +1,14 @@
 /**
- * WIP slice 2 (HANDOFF §13.38–13.39): phase-2 route recovery, declarer nodes only.
+ * WIP slice 2 — NOT yet a correct basis for route recovery (HANDOFF §13.40).
+ *
+ * Two known interface defects, to be fixed before the defender-node work:
+ *   1. it patches eliminated layouts back with their original cards instead of
+ *      keeping the `-1` "not in this branch" marker;
+ *   2. it asks `extractPlan` for each child's own top-scoring vector, but the
+ *      parent may need a sub-vector that is not locally best yet composes the
+ *      target with the other defensive branches — the Q/J mistake.
+ * Use `extractPlan({ returnFrontiers: true })` and search the child's *complete*
+ * frontier instead.
  *
  * Runs a value-only search (coarse key) and then traces down from the chosen
  * outcome vector. At declarer nodes it finds an action whose child can still

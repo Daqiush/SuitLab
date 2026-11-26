@@ -42,6 +42,14 @@ export interface ExtractInput {
    * Off by default so the current (correct) route extraction is unaffected.
    */
   coarseMemo?: boolean;
+  /**
+   * Phase-2 basis (HANDOFF §13.40): also return the coarse-keyed value frontier
+   * of every state visited. Recovery must be able to look for a sub-vector that
+   * is not locally top-scoring but composes the target vector with the other
+   * defensive observation branches — taking each child's own best is the Q/J
+   * mistake. `-1` marks a layout that is not in that branch at all.
+   */
+  returnFrontiers?: boolean;
 }
 
 interface Action {
@@ -68,6 +76,8 @@ export interface ExtractResult {
   memoSize: number;
   routeTables: number;
   routeSize: number;
+  /** Coarse-state → its complete value frontier (only when `returnFrontiers`). */
+  frontiers?: Map<string, Int8Array[]>;
 }
 
 interface Node {
@@ -366,6 +376,14 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     },
   };
 
+  let frontiers: Map<string, Int8Array[]> | undefined;
+  if (input.returnFrontiers) {
+    frontiers = new Map();
+    for (const [key, entries] of memo) {
+      frontiers.set(key, entries.map((e) => Int8Array.from(e.outcomes)));
+    }
+  }
+
   return {
     plan,
     score: bestScore,
@@ -374,5 +392,6 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     memoSize: memo.size,
     routeTables,
     routeSize: route.size,
+    frontiers,
   };
 }
