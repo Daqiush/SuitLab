@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
 import { SOUTH } from '../src/core/dd';
-import { recoverDeclarerRoute } from '../src/core/plan-recover';
+import { recoverDeclarerRoute, fineRouteKey } from '../src/core/plan-recover';
 import type { ExtractInput } from '../src/core/plan-extract';
+import { routeValue, type Plan } from '../src/core/route-value';
 
 /**
  * WIP slice 2 (HANDOFF §13.39): trace the declarer's actions from the chosen
@@ -33,5 +34,28 @@ describe('declarer-only route recovery (WIP slice 2)', () => {
   it('is marked incomplete until defender branches are recorded', () => {
     const result = recoverDeclarerRoute(SMALL);
     expect(result.complete).toBe(false);
+  });
+
+  it.fails('the recovered route realises the chosen vector when replayed (WIP: still lacks a key)', () => {
+    const { route } = recoverDeclarerRoute(SMALL);
+    const plan: Plan = {
+      lead(view) {
+        const action = route.get(fineRouteKey(view));
+        if (!action) throw new Error('recovered route lacks a lead key');
+        return { fromNorth: action.fromNorth, card: action.card };
+      },
+      follow(view) {
+        const action = route.get(fineRouteKey(view));
+        if (!action) throw new Error('recovered route lacks a follow key');
+        return action.card;
+      },
+    };
+    const replay = routeValue(SMALL.layouts[0].hands, plan, {
+      target: 2,
+      northEntries: Number.POSITIVE_INFINITY,
+    });
+    // The concrete outcome, not merely "something was recorded".
+    expect(replay.tricks).toBe(2);
+    expect(replay.reached).toBe(true);
   });
 });

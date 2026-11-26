@@ -34,13 +34,35 @@ const isDeclarer = (seat: Seat): boolean => seat === NORTH || seat === SOUTH;
 const seatAt = (leader: Seat, offset: number): Seat => ((leader + offset) % 4) as Seat;
 
 /** Fine public key — the key the replaying `Plan` looks up. */
-function fineKey(node: Node): string {
-  const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];
-  const trick = node.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
-  const tricks = node.tricks
+export function fineRouteKey(v: {
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  entries: number;
+  north: number;
+  south: number;
+  played: number[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
+}): string {
+  const trick = v.trick.map((c) => (c === null ? 'x' : c.toString(36))).join(',');
+  const tricks = v.tricks
     .map((t) => `${t.leader}:${t.cards.map((c) => (c === null ? 'x' : c)).join(',')}`)
     .join(';');
-  return `${node.leader}|${trick}|${node.tricksNS}|${node.entries}|${alive[NORTH]}|${alive[SOUTH]}|${node.played.join(',')}|${tricks}`;
+  return `${v.leader}|${trick}|${v.tricksNS}|${v.entries}|${v.north}|${v.south}|${v.played.join(',')}|${tricks}`;
+}
+
+function fineKey(node: Node): string {
+  const alive = node.hands.find((h) => h !== null) ?? [0, 0, 0, 0];
+  return fineRouteKey({
+    leader: node.leader,
+    trick: node.trick,
+    tricksNS: node.tricksNS,
+    entries: node.entries,
+    north: alive[NORTH],
+    south: alive[SOUTH],
+    played: node.played,
+    tricks: node.tricks,
+  });
 }
 
 function play(node: Node, seat: Seat, card: Card | null): Node {
@@ -86,10 +108,34 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
   };
 
-  /** Complete value frontier of the child reached by `card`, or null if absent. */
+  /** Terminal vector: layouts still alive score on the tricks already won. */
+  const terminalVector = (node: Node): Int8Array => {
+    const out = new Int8Array(input.layouts.length).fill(-1);
+    for (let i = 0; i < input.layouts.length; i++) {
+      if (node.hands[i] !== null) out[i] = node.tricksNS >= input.target ? 1 : 0;
+    }
+    return out;
+  };
+
+  /**
+   * Complete value frontier of the child reached by `card`, mirroring phase 1:
+   * a finished trick is advanced before anything is cached, and a terminal
+   * position is answered directly instead of being looked up.
+   */
   const childVectors = (node: Node, seat: Seat, card: Card | null): Int8Array[] | null => {
-    const child = play(node, seat, card);
+    const played = play(node, seat, card);
+    // A lead (including the free hand-over) moves the lead, exactly as phase 1.
+    let child: Node = node.trick.length === 0 ? { ...played, leader: seat } : played;
+    while (child.trick.length === 4) {
+      const next = advance(child);
+      if (next === null) return null; // stuck: phase 1 returns the terminal value
+      child = next;
+    }
     if (child.hands.every((h) => h === null)) return null;
+    const anyAlive = child.hands.find((h) => h !== null)!;
+    if (child.trick.length === 0 && anyAlive[NORTH] === 0 && anyAlive[SOUTH] === 0) {
+      return [terminalVector(child)];
+    }
     const key = coarseStateKeyOf(child.hands, child.leader, child.trick, child.tricksNS, child.entries);
     return frontiers.get(key) ?? null;
   };
