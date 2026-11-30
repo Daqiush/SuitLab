@@ -119,6 +119,25 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
   };
 
+  if (process.env.DSH_ROUTE_DEBUG) {
+    const rootKey = coarseStateKeyOf(
+      start.hands,
+      start.leader,
+      start.trick,
+      start.tricksNS,
+      start.entries,
+    );
+    const rootVectors = frontiers.get(rootKey);
+    console.log(`[route-debug] reached=${want}`);
+    console.log(
+      `[route-debug] rootKey=${rootKey} rootVectors=${rootVectors ? rootVectors.length : 'null'} ` +
+        `frontierSize=${frontiers.size}`,
+    );
+    for (const v of (rootVectors ?? []).slice(0, 3)) {
+      console.log(`[route-debug]   rootVec equal=${v.join(',') === want} ${v.join(',')}`);
+    }
+  }
+
   /** Terminal vector: layouts still alive score on the tricks already won. */
   const terminalVector = (node: Node): Int8Array => {
     const out = new Int8Array(input.layouts.length).fill(-1);
