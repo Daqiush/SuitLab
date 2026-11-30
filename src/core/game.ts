@@ -637,6 +637,13 @@ export class Game {
       return true;
     }
 
+    // Strictly worse *and* still winnable somewhere: only then is there anything
+    // to betray. If the player's action already makes the target unreachable
+    // under every remaining layout (e.g. North's T losing a trick when the target
+    // is four tricks), the deal fails on its own and no layout needs pinning
+    // (HANDOFF §13.61).
+    if (answer.playedRate <= 0) return true;
+
     // Strictly worse: betray on a layout the best route wins and this one loses.
     const losers = this.possible.filter((index) => {
       const slot = answer.indices.indexOf(index);
