@@ -44,16 +44,6 @@ describe('route-based pinning', () => {
     expect(game.possible).toEqual([before[1]]);
   });
 
-  it('is applied by the host from the cached route answer', () => {
-    const p = problem();
-    const game = new Game(p);
-    const indices = [...game.possible];
-    const host = new GameHost(p, undefined as never, () => ({
-      reached: indices.map((_, i) => i === 1),
-      indices,
-    }));
-
-    host.command({ type: 'clear' });
-    expect(host.engine.possible).toEqual([indices[1]]);
-  });
+  // The host no longer applies a route answer: it is version-tagged and must be
+  // applied BEFORE play(), so that path is covered by tests/route-answer.test.ts.
 });

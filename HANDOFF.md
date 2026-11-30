@@ -1063,3 +1063,19 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 2. **分区正确**：`reached.length == possible.length`，赢的布局数 `>0` 且 `<= 总数`，并再次与进程内提取逐布局一致。
 
 （我第一版第 2 项写了个玩具计划去重放，触发无限递归；已改为与进程内提取逐布局比对这一可靠断言。）
+
+### 13.57 偏离判定改用「被强制路线」，并清理旧入口（2026-11-30）
+
+**缺口 2 已修**：偏离不再用逐布局**双明手** `nsMoveWins`（"单分布存在赢法" ≠ "同一公开信息下能赢"）：
+
+- 协议：`OptimalRouteInput` 增 `playedCard`；响应增 `forcedReached?: boolean[]`；
+- Worker：玩家所出与路线动作不一致时，在**出牌后局面**（同一组公开信息、牌面不因庄家出牌而收窄）再抽一次 `extractOptimalPlan`，回传该**被强制路线**的逐布局结果；
+- `Game.applyRouteAnswer`：偏离时钉"**最优路线赢、被强制路线输**"的布局（`reached && forcedReached===false`），不再看墩数。
+
+**严格断言**（回应"可能空着也通过"）：`tests/route-answer.test.ts` 的偏离用例改为断言 `refutation === indices[3]` 且 `possible === [indices[3]]`；`tests/optimal-route-worker.test.ts` 增"先用首答取路线动作、再用一张不同合法牌制造偏离"的用例，断言 `forcedReached` 存在且长度对齐。
+
+**旧入口已清理**：`GameHost` 的 `onRoute` 钩子与 `command()` 里的无版本 `applyOptimalRoute()` 调用**已删除**（版本化答案必须在 `play()` **之前**应用）；`Game.applyOptimalRoute` 保留但标注为 **LEGACY、versionless、不得接入 UI**，仅供旧信念测试。
+
+验证：`tsc -b` 通过；`route-pinning` 2 + `route-answer` 4 + `game-host` + `problem-session` 6 + `solver-worker` 7 + `optimal-route-worker` 3 = **23 项通过**。
+
+**缺口 1（时序）仍未落到 UI**：`main.ts` 还没有"点击 → 若预取未完成则异步等待答案 → 应用（在 `play()` 之前）→ 才出牌"的流程；完整 128 分布约 9.17s，必须思考期预取。

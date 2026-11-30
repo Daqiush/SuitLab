@@ -39,6 +39,7 @@ const input = (solverId: number, possible: number[], north: number, south: numbe
   entries,
   played: [] as number[],
   tricks: [] as { leader: number; cards: (number | null)[] }[],
+  playedCard: { fromNorth: true, card: 12 },
 });
 
 describe('optimal-route worker answer', () => {
@@ -128,5 +129,40 @@ describe('optimal-route worker answer', () => {
       target: 2,
     });
     expect(response.reached).toEqual(direct.reached);
+  });
+
+  it('solves the forced route when the played card deviates', () => {
+    const problem = deal();
+    const registry = createSolverRegistry();
+    const solverId = registry.store(problem.line!, problemToPayload(problem));
+    const possible = problem.layouts.map((_, i) => i);
+
+    const base = input(solverId, possible, hand('AKQ'), hand('2'), Infinity);
+    // Learn the route's own move first, then play a *different* legal card.
+    const probe = handleSolverRequest(
+      { type: 'optimal-route', requestId: 11, input: base as never },
+      deps,
+      registry,
+    );
+    if (probe.type !== 'optimal-route') throw new Error('unexpected response');
+    const other = [12, 11, 10].find((card) => card !== probe.action.card);
+    expect(other).toBeDefined();
+
+    const response = handleSolverRequest(
+      {
+        type: 'optimal-route',
+        requestId: 12,
+        input: { ...base, playedCard: { fromNorth: true, card: other } } as never,
+      },
+      deps,
+      registry,
+    );
+    if (response.type !== 'optimal-route') throw new Error('unexpected response');
+
+    // A deviation must come back with the forced route's outcome, aligned to the
+    // same layouts — that is what the game compares per layout.
+    expect(other).not.toBe(response.action.card);
+    expect(response.forcedReached).toBeDefined();
+    expect(response.forcedReached!.length).toBe(possible.length);
   });
 });

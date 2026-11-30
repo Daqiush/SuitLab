@@ -595,28 +595,23 @@ export class Game {
 
   /**
    * Apply the *verified route* answer for the state it was requested from
-   * (HANDOFF §13.54). The route must be the one chosen **before** the player's
-   * card, so `route` is that route's move at the node and `played` is what the
-   * player actually did.
+   * (HANDOFF §13.54/§13.57). It MUST be applied **before** `game.play()`: the
+   * position version only matches the pre-play state, and a click waits for the
+   * answer instead of falling back to the old pinning.
    *
    * - a stale answer (the position has moved on) is ignored and returns false;
    * - a matching card cooperates: `possible` becomes the route's winning layouts;
-   * - a deviating card is punished: the deal is pinned to a layout the route wins
-   *   and that card loses.
+   * - a deviating card is punished using `forcedReached` — the per-layout outcome
+   *   of the complete route forced by that card — never double-dummy trick counts.
    */
   applyRouteAnswer(answer: {
     version: number;
     route: { fromNorth: boolean; card: Card };
     played: { fromNorth: boolean; card: Card };
     reached: boolean[];
+    /** Outcome of "play `played` now, then continue optimally": same public info. */
+    forcedReached?: boolean[];
     indices: number[];
-    /** Pre-play context, needed to score the played card per layout. */
-    context: {
-      fromNorth: boolean;
-      entryLead: boolean;
-      freeLeadFromSouth: boolean;
-      card: Card;
-    };
   }): boolean {
     if (answer.version !== this.positionVersion) return false;
 
@@ -638,15 +633,12 @@ export class Game {
       return true;
     }
 
-    // Deviation: prefer a layout the route wins and this card loses.
-    const losers = this.possible.filter(
-      (index) => won.has(index) && !this.nsMoveWins(index, this.contextFor(
-        answer.context.fromNorth,
-        answer.context.entryLead,
-        answer.context.freeLeadFromSouth,
-        answer.context.card,
-      )),
-    );
+    // Deviation: a layout the route wins while the forced route loses it.
+    const losers = this.possible.filter((index) => {
+      if (!won.has(index)) return false;
+      const slot = answer.indices.indexOf(index);
+      return slot >= 0 && answer.forcedReached?.[slot] === false;
+    });
     if (losers.length > 0) {
       this.refutation = losers[0];
       this.possible = [this.refutation];
@@ -661,10 +653,13 @@ export class Game {
   }
 
   /**
-   * Pin the deal to the layouts the *verified optimal route* actually wins
-   * (HANDOFF §13.52). `reached` is aligned to `indices`; layouts that route
-   * cannot win are dropped. It only ever *narrows* `possible`, so an answer that
-   * arrives after further play can never widen the belief again.
+   * LEGACY, versionless narrowing — NOT the version-protected route path.
+   * Use `applyRouteAnswer()` (applied before `play()`) for the verified route;
+   * this helper survives only for the older belief-narrowing tests and must not
+   * be wired into the UI.
+   *
+   * `reached` is aligned to `indices`; layouts that route cannot win are
+   * dropped. It only ever *narrows* `possible`.
    */
   applyOptimalRoute(reached: boolean[], indices: number[]): void {
     const keep = new Set<number>();

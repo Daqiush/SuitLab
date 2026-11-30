@@ -66,6 +66,8 @@ export interface OptimalRouteInput {
   entries: number;
   played: Card[];
   tricks: { leader: Seat; cards: (Card | null)[] }[];
+  /** What the player actually played (the route's move is judged against it). */
+  playedCard: { fromNorth: boolean; card: Card };
 }
 
 export type SolverRequest =
@@ -83,7 +85,12 @@ export type SolverResponse =
   | { type: 'line-rate'; requestId: number; rate: number }
   | { type: 'optimal-route'; requestId: number; reached: boolean[]; complete: boolean;
       /** The route's own move at the requested (pre-play) node. */
-      action: { fromNorth: boolean; card: Card } }
+      action: { fromNorth: boolean; card: Card };
+      /**
+       * When the player's card differs, the per-layout outcome of the complete
+       * route forced by it (same public information) — never double-dummy counts.
+       */
+      forcedReached?: boolean[] }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }

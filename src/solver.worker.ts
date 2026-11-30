@@ -15,7 +15,7 @@
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
-import { EAST, NORTH, WEST, type Seat } from './core/dd';
+import { EAST, NORTH, SOUTH, WEST, type Seat } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
@@ -77,6 +77,7 @@ export interface SolverRegistry {
     reached: boolean[];
     complete: boolean;
     action: { fromNorth: boolean; card: Card };
+    forcedReached?: boolean[];
   };
 }
 
@@ -153,7 +154,33 @@ export function createSolverRegistry(): SolverRegistry {
         input.trick.length === 0
           ? result.plan.lead(view, input.leader)
           : { fromNorth: seat === NORTH, card: result.plan.follow(view, seat)! };
-      return { reached: result.reached, complete: result.complete, action };
+      // If the player deviated, also solve the route *forced* by that card from
+      // the post-card position: comparing these two per-layout outcomes is what
+      // decides whether the deal betrays, without any double-dummy shortcut.
+      let forcedReached: boolean[] | undefined;
+      const played = input.playedCard;
+      if (played.card !== action.card || played.fromNorth !== action.fromNorth) {
+        const handSeat = played.fromNorth ? NORTH : SOUTH;
+        const forcedLayouts = layouts.map((layout) => {
+          const hands = [...layout.hands];
+          hands[handSeat] &= ~(1 << played.card);
+          return { hands, weight: layout.weight };
+        });
+        const forced = extractOptimalPlan({
+          layouts: forcedLayouts,
+          start: {
+            leader: input.trick.length === 0 ? handSeat : input.leader,
+            trick: [...input.trick, played.card],
+            tricksNS: input.tricksNS,
+            entries: input.entries,
+            played: [...input.played, played.card],
+            tricks: input.tricks,
+          },
+          target: entry.payload.target,
+        });
+        forcedReached = forced.reached;
+      }
+      return { reached: result.reached, complete: result.complete, action, forcedReached };
     },
     measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);

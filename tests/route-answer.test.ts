@@ -59,14 +59,23 @@ describe('route answer semantics', () => {
     expect(untouched).toBe(true);
   });
 
-  it('a deviating card pins a layout the route wins but this card loses', () => {
+  it('a deviating card pins exactly the layout the forced route loses', () => {
     const game = new Game(build());
     const indices = [...game.possible];
-    // Route would play the ace; the player plays the queen instead.
-    const answer = answerFor(game, indices, 12, 10);
+    // Route plays the ace; the player plays the queen. The forced route (queen
+    // first, then the best continuation on the same public information) loses
+    // layout index 3, which the optimal route wins.
+    const answer = {
+      version: game.routeVersion,
+      route: { fromNorth: true, card: 12 as never },
+      played: { fromNorth: true, card: 10 as never },
+      reached: indices.map((_, i) => i !== 1),
+      forcedReached: indices.map((_, i) => i !== 1 && i !== 3),
+      indices,
+    };
     expect(game.applyRouteAnswer(answer)).toBe(true);
-    // Any pinned refutation must be a route-winning layout (index 1 is not).
-    if (game.refutation !== null) expect(game.refutation).not.toBe(1);
+    expect(game.refutation).toBe(indices[3]);
+    expect(game.possible).toEqual([indices[3]]);
   });
   it('with routeAuthoritative, play() leaves pinning to the route answer', () => {
     // The defenders' own cards still filter the belief legitimately, so compare

@@ -82,16 +82,6 @@ export class GameHost {
   constructor(
     readonly problem: Problem,
     private readonly onRate: (host: GameHost, game: Game) => number | null = () => null,
-    /**
-     * Read the cached *verified-route* answer for the position now on the table:
-     * `reached[i]` says whether that route wins `indices[i]`. Returns null until
-     * an answer lands; the worker fetch itself lives outside the host, exactly
-     * as it does for `onRate`.
-     */
-    private readonly onRoute: (
-      host: GameHost,
-      game: Game,
-    ) => { reached: boolean[]; indices: number[] } | null = () => null,
   ) {
     this.game = new Game(problem);
   }
@@ -140,10 +130,8 @@ export class GameHost {
     }
     const measured = this.onRate(this, this.game);
     if (measured !== null) this.game.applyMeasuredRate(measured);
-    // Pin towards the verified optimal route when its (asynchronous) answer has
-    // landed. Only narrows, so a late answer cannot undo earlier pinning.
-    const route = this.onRoute(this, this.game);
-    if (route !== null) this.game.applyOptimalRoute(route.reached, route.indices);
+    // The verified-route answer is applied by the caller BEFORE `play()` (it is
+    // version-tagged, so it cannot be applied after the fact), not here.
     this.prefetch();
     return toViewData(this.game);
   }
