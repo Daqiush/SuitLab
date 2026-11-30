@@ -380,7 +380,10 @@ function renderMessage(): void {
     return;
   }
 
-  if (game.canLeadFromNorth) {
+  if (warmingUp) {
+    // Approved copy (AGENTS.md): the deal is being prepared before play starts.
+    messageEl.textContent = '牌局预热中';
+  } else if (game.canLeadFromNorth) {
     messageEl.textContent = '南家领出。';
   } else if (game.canLeadFromSouth) {
     messageEl.textContent = '北家领出。';
@@ -461,31 +464,42 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
   if (!game || game.status !== 'playing' || busy || warmingUp) return;
   if (!moveFor(fromNorth, card)) return;
 
-  // Apply the verified route answer for THIS position before the card lands
-  // (HANDOFF §13.54): a version-tagged answer cannot be applied afterwards.
   const instanceId = game.instanceId;
   const version = game.routeVersion;
-  const answer = await routeAnswerFor();
-  if (!game || game.instanceId !== instanceId || game.routeVersion !== version) {
-    return; // the position moved on while we waited
-  }
-  if (answer) {
-    game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
-  }
+  const stillCurrent = (): boolean =>
+    !!game && game.instanceId === instanceId && game.routeVersion === version;
 
-  try {
-    game.play(fromNorth, card);
-  } catch (error) {
-    fileReport('出牌时发生异常', error);
-    return;
-  }
-
+  busy = true;
   render();
-  void refreshRate();
+  try {
+    // 1. The prefetched answer for this position.
+    const optimal = await optimalRouteFor(instanceId, version);
+    if (!stillCurrent()) return;
+    if (!optimal) {
+      fileReport('路线计算失败', new Error('最优路线无答案'));
+      return;
+    }
+
+    // 2. Following the optimal route: use it as it stands. Otherwise ask once
+    //    more for the route this card forces — we accept that click may wait.
+    let answer = optimal;
+    const followed = optimal.route.fromNorth === fromNorth && optimal.route.card === card;
+    if (!followed) {
+      answer = (await forcedRouteFor(instanceId, version, fromNorth, card)) ?? optimal;
+      if (!stillCurrent()) return;
+    }
+
+    game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
+    game.play(fromNorth, card);
+  } finally {
+    busy = false;
+    render();
+    void refreshRate();
+  }
   prefetchRoute();
 }
 
-// ---- verified route answers (HANDOFF §13.64–13.66) -------------------------
+// ---- verified route answers (HANDOFF §13.64–13.67) -------------------------
 
 interface RouteAnswer {
   route: { fromNorth: boolean; card: Card };
@@ -496,51 +510,88 @@ interface RouteAnswer {
   indices: number[];
 }
 
-/** Answers keyed by `(instanceId, version)`: a new deal also starts at version 0. */
-const routeCache = new Map<string, RouteAnswer>();
-const routeInFlight = new Set<string>();
+/** Requests in flight or already answered, keyed by the state they belong to. */
+const optimalRoutes = new Map<string, Promise<RouteAnswer | null>>();
+const forcedRoutes = new Map<string, Promise<RouteAnswer | null>>();
 let warmingUp = false;
 
 const routeKey = (instanceId: number, version: number): string => `${instanceId}:${version}`;
 
-/**
- * The answer for the position on the table, from cache or from the worker. The
- * request is bound to the instance and version it was made for, and an answer
- * that no longer matches is dropped rather than applied to a different state.
- */
-async function routeAnswerFor(): Promise<RouteAnswer | null> {
-  if (!game) return null;
-  const instanceId = game.instanceId;
-  const version = game.routeVersion;
-  const key = routeKey(instanceId, version);
-  const cached = routeCache.get(key);
-  if (cached) return cached;
-
-  const input = game.routeInput();
-  const { instanceId: _id, version: _version, ...request } = input;
-  const answer = await session.optimalRoute(request);
-  if (!answer || !game || game.instanceId !== instanceId || game.routeVersion !== version) {
-    return null;
+function requestRoute(
+  instanceId: number,
+  version: number,
+  playedCard?: { fromNorth: boolean; card: Card },
+): Promise<RouteAnswer | null> {
+  const current = game;
+  if (!current || current.instanceId !== instanceId || current.routeVersion !== version) {
+    return Promise.resolve(null);
   }
-  const payload: RouteAnswer = {
-    route: answer.action,
-    reached: answer.reached,
-    forcedReached: answer.forcedReached,
-    bestRate: answer.bestRate,
-    playedRate: answer.playedRate,
-    indices: input.possible,
-  };
-  routeCache.set(key, payload);
-  return payload;
+  const { instanceId: _id, version: _v, ...request } = current.routeInput();
+  return session
+    .optimalRoute(playedCard ? { ...request, playedCard } : request)
+    .then((answer) => {
+      if (!answer) return null;
+      // Drop anything that no longer belongs to the state it was requested for.
+      if (!game || game.instanceId !== instanceId || game.routeVersion !== version) return null;
+      return {
+        route: answer.action,
+        reached: answer.reached,
+        forcedReached: answer.forcedReached,
+        bestRate: answer.bestRate,
+        playedRate: answer.playedRate,
+        indices: request.possible,
+      } satisfies RouteAnswer;
+    })
+    .catch(() => null);
 }
 
-/** Warm the next position's answer while the player is thinking. */
+/** The optimal route for a position; the prefetch and a click share one promise. */
+function optimalRouteFor(instanceId: number, version: number): Promise<RouteAnswer | null> {
+  const key = routeKey(instanceId, version);
+  const hit = optimalRoutes.get(key);
+  if (hit) return hit;
+  const pending = requestRoute(instanceId, version);
+  optimalRoutes.set(key, pending);
+  return pending;
+}
+
+/** The route forced by a specific card, for the click that deviates. */
+function forcedRouteFor(
+  instanceId: number,
+  version: number,
+  fromNorth: boolean,
+  card: Card,
+): Promise<RouteAnswer | null> {
+  const key = `${routeKey(instanceId, version)}:${fromNorth ? 'N' : 'S'}${card}`;
+  const hit = forcedRoutes.get(key);
+  if (hit) return hit;
+  const pending = requestRoute(instanceId, version, { fromNorth, card });
+  forcedRoutes.set(key, pending);
+  return pending;
+}
+
+/** Warm the next position's optimal route while the player is thinking. */
 function prefetchRoute(): void {
   if (!game || game.status !== 'playing') return;
-  const key = routeKey(game.instanceId, game.routeVersion);
-  if (routeCache.has(key) || routeInFlight.has(key)) return;
-  routeInFlight.add(key);
-  void routeAnswerFor().finally(() => routeInFlight.delete(key));
+  void optimalRouteFor(game.instanceId, game.routeVersion);
+}
+
+/**
+ * Block play until the first position's route is known, so the opening card is
+ * answered from cache. The approved copy is「牌局预热中」(AGENTS.md: no other
+ * interface text may be added without permission).
+ */
+async function warmUpRoute(): Promise<void> {
+  const current = game;
+  if (!current) return;
+  warmingUp = true;
+  render();
+  try {
+    await optimalRouteFor(current.instanceId, current.routeVersion);
+  } finally {
+    warmingUp = false;
+    render();
+  }
 }
 
 /**
@@ -635,6 +686,9 @@ let pendingQueryDeal: ManualSolveInput | null = queryDeal.input;
 function installProblem(built: Problem, fixedUrl: boolean): void {
   problem = built;
   game = new Game(built);
+  // The verified route owns distribution pinning from here on (§13.54).
+  game.routeAuthoritative = true;
+  void warmUpRoute();
   // Nothing has been played yet, so the exposed line's rate *is* the problem
   // rate: the first render needs no worker round trip.
   game.applyMeasuredRate(built.successRate);
@@ -751,6 +805,8 @@ function retryProblem(): void {
   setBusy(true);
   requestAnimationFrame(() => {
     game = new Game(current);
+    game.routeAuthoritative = true;
+    void warmUpRoute();
     game.applyMeasuredRate(current.successRate);
     setHint(false);
     dealAnimating = true;
