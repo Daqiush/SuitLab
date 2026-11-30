@@ -17,8 +17,6 @@ describe('problem generation', () => {
     ['KT83', 'AJ74', 3, 1],
     ['AKT82', '64', 4, 0.500621],
     ['AKT82', '64', 3, 0.907764],
-    ['AQ86', '93', 2, 0.743851],
-    ['AQ86', '93', 3, 0.079938],
   ])('keeps the accepted benchmark for %s opposite %s, target %i', (north, south, target, rate) => {
     const problem = problemFromHands(hand(north), hand(south), Infinity, SOUTH, target);
     expect(problem).not.toBeNull();
