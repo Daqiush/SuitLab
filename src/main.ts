@@ -468,6 +468,10 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
   const version = game.routeVersion;
   const stillCurrent = (): boolean =>
     !!game && game.instanceId === instanceId && game.routeVersion === version;
+  // Opt-in instrumentation (`?timing=1`): no interface text is added.
+  const timing = new URLSearchParams(location.search).has('timing');
+  const clickedAt = performance.now();
+  let routeDoneAt = clickedAt;
 
   busy = true;
   render();
@@ -496,8 +500,16 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
       answer = second;
     }
 
+    routeDoneAt = performance.now();
     game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
     game.play(fromNorth, card);
+    if (timing) {
+      console.log(
+        `[timing] 点击→答案 ${(routeDoneAt - clickedAt).toFixed(1)}ms | ` +
+          `答案→落桌 ${(performance.now() - routeDoneAt).toFixed(1)}ms | ` +
+          `合计 ${(performance.now() - clickedAt).toFixed(1)}ms`,
+      );
+    }
   } finally {
     busy = false;
     render();
