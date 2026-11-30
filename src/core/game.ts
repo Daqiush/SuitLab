@@ -674,6 +674,46 @@ export class Game {
   }
 
   /**
+   * The current public position, shaped for the worker's `optimal-route` request
+   * (everything except `solverId`). `instanceId` + `version` are the cache
+   * identity: an answer is only usable for exactly this state (HANDOFF §13.66).
+   */
+  routeInput(): {
+    instanceId: number;
+    version: number;
+    possible: number[];
+    north: number;
+    south: number;
+    westPlayed: number;
+    eastPlayed: number;
+    leader: Seat;
+    trick: (Card | null)[];
+    tricksNS: number;
+    entries: number;
+    played: Card[];
+    tricks: { leader: Seat; cards: (Card | null)[] }[];
+  } {
+    return {
+      instanceId: this.instanceId,
+      version: this.positionVersion,
+      possible: this.consistentLayouts(),
+      north: this.north,
+      south: this.south,
+      westPlayed: this.westPlayed,
+      eastPlayed: this.eastPlayed,
+      leader: this.leader,
+      trick: [...this.trick],
+      tricksNS: this.tricksNS,
+      entries: this.northEntries,
+      played: [
+        ...this.tricks.flatMap((trick) => trick.cards),
+        ...this.trick,
+      ].filter((card): card is Card => card !== null),
+      tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
+    };
+  }
+
+  /**
    * LEGACY, versionless narrowing — NOT the version-protected route path.
    * Use `applyRouteAnswer()` (applied before `play()`) for the verified route;
    * this helper survives only for the older belief-narrowing tests and must not
