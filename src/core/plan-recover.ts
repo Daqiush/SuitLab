@@ -100,6 +100,8 @@ export interface RecoverResult {
 }
 
 export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
+  // Browser workers have no Node `process`; this flag is only for local diagnostics.
+  const routeDebug = typeof process !== 'undefined' && Boolean(process.env.DSH_ROUTE_DEBUG);
   const extracted = extractPlan({
     ...input,
     coarseMemo: true,
@@ -119,7 +121,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
   };
 
-  if (process.env.DSH_ROUTE_DEBUG) {
+  if (routeDebug) {
     const rootKey = coarseStateKeyOf(
       start.hands,
       start.leader,
@@ -188,7 +190,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     }
     const key = coarseStateKeyOf(child.hands, child.leader, child.trick, child.tricksNS, child.entries);
     const found = frontiers.get(key);
-    if (found === undefined && process.env.DSH_ROUTE_DEBUG) {
+    if (found === undefined && routeDebug) {
       console.log(
         `[route-debug] frontier miss: key=${key} leader=${child.leader} trick=${JSON.stringify(child.trick)} ` +
           `tricksNS=${child.tricksNS} entries=${child.entries} frontierSize=${frontiers.size}`,
@@ -260,7 +262,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
           return walk(childOf(node, cand.seat, cand.card), target);
         }
       }
-      if (process.env.DSH_ROUTE_DEBUG) {
+      if (routeDebug) {
         console.log(
           `[route-debug] declarer has no candidate composing the target: seat=${seat} ` +
             `leader=${node.leader} trick=${JSON.stringify(node.trick)} tricksNS=${node.tricksNS} ` +
@@ -300,7 +302,7 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
 
     const perCard = cardOptions.map((card) => childVectors(node, seat, card));
     if (perCard.some((vectors) => vectors === null || vectors.length === 0)) {
-      if (process.env.DSH_ROUTE_DEBUG) {
+      if (routeDebug) {
         perCard.forEach((vectors, k) => {
           if (vectors === null || vectors.length === 0) {
             console.log(
