@@ -482,11 +482,18 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
 
     // 2. Following the optimal route: use it as it stands. Otherwise ask once
     //    more for the route this card forces — we accept that click may wait.
+    //    If that request fails there is no fallback: judging the player's card
+    //    with the optimal route's answer would silently mis-score the move.
     let answer = optimal;
     const followed = optimal.route.fromNorth === fromNorth && optimal.route.card === card;
     if (!followed) {
-      answer = (await forcedRouteFor(instanceId, version, fromNorth, card)) ?? optimal;
+      const second = await forcedRouteFor(instanceId, version, fromNorth, card);
       if (!stillCurrent()) return;
+      if (!second) {
+        fileReport('路线计算失败', new Error('强制路线无答案'));
+        return;
+      }
+      answer = second;
     }
 
     game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
