@@ -78,6 +78,8 @@ export interface SolverRegistry {
     complete: boolean;
     action: { fromNorth: boolean; card: Card };
     forcedReached?: boolean[];
+    bestRate: number;
+    playedRate: number;
   };
 }
 
@@ -158,6 +160,7 @@ export function createSolverRegistry(): SolverRegistry {
       // the post-card position: comparing these two per-layout outcomes is what
       // decides whether the deal betrays, without any double-dummy shortcut.
       let forcedReached: boolean[] | undefined;
+      let forcedScore = result.score;
       const played = input.playedCard;
       if (played.card !== action.card || played.fromNorth !== action.fromNorth) {
         const handSeat = played.fromNorth ? NORTH : SOUTH;
@@ -179,8 +182,17 @@ export function createSolverRegistry(): SolverRegistry {
           target: entry.payload.target,
         });
         forcedReached = forced.reached;
+        forcedScore = forced.score;
       }
-      return { reached: result.reached, complete: result.complete, action, forcedReached };
+      return {
+        reached: result.reached,
+        complete: result.complete,
+        action,
+        forcedReached,
+        bestRate: result.score,
+        // The player's own route when they deviated; otherwise the same route.
+        playedRate: forcedReached ? forcedScore : result.score,
+      };
     },
     measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);

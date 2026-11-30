@@ -90,7 +90,10 @@ export type SolverResponse =
        * When the player's card differs, the per-layout outcome of the complete
        * route forced by it (same public information) — never double-dummy counts.
        */
-      forcedReached?: boolean[] }
+      forcedReached?: boolean[];
+      /** Weighted success of the best route, and of the route the player chose. */
+      bestRate: number;
+      playedRate: number }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }

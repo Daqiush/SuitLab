@@ -594,38 +594,42 @@ export class Game {
   }
 
   /**
-   * Apply the *verified route* answer for the state it was requested from
-   * (HANDOFF §13.54/§13.57). It MUST be applied **before** `game.play()`: the
-   * position version only matches the pre-play state, and a click waits for the
-   * answer instead of falling back to the old pinning.
+   * Apply the *route* answer for the state it was requested from (HANDOFF
+   * §13.59). It MUST be applied **before** `game.play()`.
    *
-   * - a stale answer (the position has moved on) is ignored and returns false;
-   * - a matching card cooperates: `possible` becomes the route's winning layouts;
-   * - a deviating card is punished using `forcedReached` — the per-layout outcome
-   *   of the complete route forced by that card — never double-dummy trick counts.
+   * Whether the player erred is decided by the **weighted success rate under the
+   * same pre-play belief**, never by "did they play the card the extractor
+   * picked": different routes can be tied-optimal while winning different
+   * layouts (e.g. South's 2 and K on AT98|K432).
+   *
+   * - stale answer (position moved on) → ignored, returns false;
+   * - `playedRate` ties `bestRate` → cooperate, narrowing `possible` to the
+   *   layouts won by the route **the player actually chose** (`forcedReached`);
+   * - strictly worse → betray: pin a layout the best route wins and the player's
+   *   route loses, taken from the legal, historically plausible set.
    */
   applyRouteAnswer(answer: {
     version: number;
     route: { fromNorth: boolean; card: Card };
     played: { fromNorth: boolean; card: Card };
     reached: boolean[];
-    /** Outcome of "play `played` now, then continue optimally": same public info. */
     forcedReached?: boolean[];
+    bestRate: number;
+    playedRate: number;
     indices: number[];
   }): boolean {
     if (answer.version !== this.positionVersion) return false;
 
-    const won = new Set<number>();
-    for (let i = 0; i < answer.reached.length && i < answer.indices.length; i++) {
-      if (answer.reached[i]) won.add(answer.indices[i]);
+    // The route the player actually committed to (equal to the best one when the
+    // cards match, or when a different card is still tied-optimal).
+    const mine = answer.forcedReached ?? answer.reached;
+    const own = new Set<number>();
+    for (let i = 0; i < mine.length && i < answer.indices.length; i++) {
+      if (mine[i]) own.add(answer.indices[i]);
     }
 
-    const matched =
-      answer.route.card === answer.played.card &&
-      answer.route.fromNorth === answer.played.fromNorth;
-
-    if (matched) {
-      const narrowed = this.possible.filter((index) => won.has(index));
+    if (answer.playedRate >= answer.bestRate - 1e-9) {
+      const narrowed = this.possible.filter((index) => own.has(index));
       if (narrowed.length > 0 && narrowed.length < this.possible.length) {
         this.possible = narrowed;
         this.beliefVersion += 1;
@@ -633,11 +637,10 @@ export class Game {
       return true;
     }
 
-    // Deviation: a layout the route wins while the forced route loses it.
+    // Strictly worse: betray on a layout the best route wins and this one loses.
     const losers = this.possible.filter((index) => {
-      if (!won.has(index)) return false;
       const slot = answer.indices.indexOf(index);
-      return slot >= 0 && answer.forcedReached?.[slot] === false;
+      return slot >= 0 && answer.reached[slot] === true && mine[slot] === false;
     });
     if (losers.length > 0) {
       this.refutation = losers[0];
