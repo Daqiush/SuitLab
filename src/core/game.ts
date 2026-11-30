@@ -160,6 +160,12 @@ export class Game {
   private bestRateCache: { key: string; value: number } | null = null;
   /** Bumped whenever the scripted belief changes, so caches key on it. */
   private beliefVersion = 0;
+  /**
+   * Bumped whenever the *position* moves on (a card is played, or state is
+   * restored). An asynchronous route answer is tagged with the version it was
+   * requested for and ignored once this moves past it (HANDOFF §13.54).
+   */
+  private positionVersion = 0;
   /** Last `options()` result, keyed by belief version plus visible state. */
   private optionsCache: { key: string; value: MoveOption[] } | null = null;
   /** Last measured exposed-line rate (set by the worker result or locally). */
@@ -280,6 +286,7 @@ export class Game {
     this.northEntries = snapshot.northEntries;
     this.possible = [...snapshot.possible];
     this.beliefVersion += 1;
+    this.positionVersion += 1;
     this.consistent = [...snapshot.consistent];
     this.status = snapshot.status;
     this.message = snapshot.message;
@@ -491,9 +498,15 @@ export class Game {
     return this.line.visibleSignature(this.currentNodeState(), this.defenderClassOf());
   }
 
+  /**
+   * When true, `play()` leaves distribution pinning entirely to the verified
+   * route answer (HANDOFF §13.54, protection 1). The old `successSet` narrowing
+   * runs first otherwise, and its deletions can never be recovered later.
+   */
+  routeAuthoritative = false;
+
   play(fromNorth: boolean, card: Card): void {
-    if (this.status !== 'playing' || this.awaitingClear) return;
-    const seat = this.currentSeat;
+    if (this.status !== 'playing' || this.awaitingClear) return;    const seat = this.currentSeat;
     const hand = fromNorth ? this.north : this.south;
     if (!isNorthSouthSeat(seat) || (hand & (1 << card)) === 0) {
       throw new Error(`illegal North/South card: ${card}`);
@@ -539,7 +552,7 @@ export class Game {
     };
     const winning = this.line.successSet(this.possible, afterState);
 
-    if (wins < bestWins - 1e-9) {
+    if (wins < bestWins - 1e-9 && !this.routeAuthoritative) {
       // Record the slip and play on: the deal is pinned to a layout that this
       // line cannot win, and the verdict is given after the last trick. The
       // rates themselves come from the exposed-line metric after the move.
@@ -556,7 +569,7 @@ export class Game {
           this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.consistent);
         if (fallback != null) this.refutation = fallback;
       }
-    } else {
+    } else if (!this.routeAuthoritative) {
       // Cooperate: only the layouts this line actually wins stay possible.
       this.possible = winning.length > 0 ? winning : this.possible;
     }
@@ -572,11 +585,79 @@ export class Game {
     this.pushCard(fromNorth ? NORTH : SOUTH, card);
 
     this.advance();
+    this.positionVersion += 1;
 
     // The metric is measured asynchronously (worker): keep the last known value
     // on screen (never flash 0%) and remember the rate this move started from,
     // so `applyMeasuredRate` can judge the slip.
     this.pendingRateBase = rateBefore;
+  }
+
+  /**
+   * Apply the *verified route* answer for the state it was requested from
+   * (HANDOFF §13.54). The route must be the one chosen **before** the player's
+   * card, so `route` is that route's move at the node and `played` is what the
+   * player actually did.
+   *
+   * - a stale answer (the position has moved on) is ignored and returns false;
+   * - a matching card cooperates: `possible` becomes the route's winning layouts;
+   * - a deviating card is punished: the deal is pinned to a layout the route wins
+   *   and that card loses.
+   */
+  applyRouteAnswer(answer: {
+    version: number;
+    route: { fromNorth: boolean; card: Card };
+    played: { fromNorth: boolean; card: Card };
+    reached: boolean[];
+    indices: number[];
+    /** Pre-play context, needed to score the played card per layout. */
+    context: {
+      fromNorth: boolean;
+      entryLead: boolean;
+      freeLeadFromSouth: boolean;
+      card: Card;
+    };
+  }): boolean {
+    if (answer.version !== this.positionVersion) return false;
+
+    const won = new Set<number>();
+    for (let i = 0; i < answer.reached.length && i < answer.indices.length; i++) {
+      if (answer.reached[i]) won.add(answer.indices[i]);
+    }
+
+    const matched =
+      answer.route.card === answer.played.card &&
+      answer.route.fromNorth === answer.played.fromNorth;
+
+    if (matched) {
+      const narrowed = this.possible.filter((index) => won.has(index));
+      if (narrowed.length > 0 && narrowed.length < this.possible.length) {
+        this.possible = narrowed;
+        this.beliefVersion += 1;
+      }
+      return true;
+    }
+
+    // Deviation: prefer a layout the route wins and this card loses.
+    const losers = this.possible.filter(
+      (index) => won.has(index) && !this.nsMoveWins(index, this.contextFor(
+        answer.context.fromNorth,
+        answer.context.entryLead,
+        answer.context.freeLeadFromSouth,
+        answer.context.card,
+      )),
+    );
+    if (losers.length > 0) {
+      this.refutation = losers[0];
+      this.possible = [this.refutation];
+      this.beliefVersion += 1;
+    }
+    return true;
+  }
+
+  /** The version to tag a route request with: the state it will be applied to. */
+  get routeVersion(): number {
+    return this.positionVersion;
   }
 
   /**

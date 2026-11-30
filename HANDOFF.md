@@ -1032,3 +1032,16 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 - 验证：`tsc -b` 通过；`route-pinning` 3 + `problem-session` 6 + `plan-entry` 2 + `solver-worker` 7 = 18 项通过。
 
 **尚未做**：`main.ts` 尚未真正把 `optimalRoute` 请求发出去（现在只有管道与钩子）；**背叛/钉失败分布**仍走旧的 `losingLayoutFor`，未改用路线；`H` 未接入。
+
+### 13.54 路线接入的三条语义保护（2026-11-30）
+
+用户指出接入前必须先补三条，否则异步答案会与旧逻辑打架：
+
+1. **路线接管**：`Game.routeAuthoritative`（默认 false）。置真时 `play()` **不再**用旧 `successSet` 收窄、也不再用旧逻辑钉失败分布 —— 收窄与钉分布全部交给路线答案。否则旧逻辑先删掉的布局，事后无法找回。
+2. **绑定出牌前状态**：`Game.applyRouteAnswer({ version, route, played, reached, indices, context })` —— `route` 是**出牌前**选定路线在本节点的动作，`played` 是玩家实际所出；两者相同则协作（`possible` 收窄到该路线赢下的布局），不同则钉一个"路线赢、该牌输"的布局（用现有 `nsMoveWins` 逐布局判定）。
+3. **局面版本**：`Game.positionVersion` 在 `play()` 末尾与 `restore()` 里递增；答案携带 `version`（请求时由 `game.routeVersion` 取得），版本不符即**忽略**（返回 false）。玩家再出牌、回退、重开后旧答案不会误删当前布局。
+
+- 新增 `tests/route-answer.test.ts`（4 项）：匹配牌协作；**过期答案被忽略**；偏离牌钉到"路线赢且该牌输"的布局；开启 `routeAuthoritative` 后与关闭时同局对比，`possible` **不得更少**。
+- 验证：`route-answer` 4 + `route-pinning` 3 + `problem-session` 6 + `solver-worker` 7 = **20 项通过**；`tsc -b` 通过。
+
+**仍未做**：协议响应只带 `reached`/`complete`，**还没有**回传"出牌前路线的本节点动作"与请求时版本 —— `main.ts` 接入时需一并补上（并让请求绑定**出牌前**状态）；`H` 未接入；实际界面仍直接用 `Game`，不经过 `GameHost.onRoute`。
