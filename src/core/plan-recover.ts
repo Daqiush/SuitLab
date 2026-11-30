@@ -236,6 +236,12 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     if (seat === NORTH && node.trick.length === 0 && alive[SOUTH] !== 0) {
       for (const card of cardsOf(alive[SOUTH])) candidates.push({ seat: SOUTH, card });
     }
+    if (seat === SOUTH && node.trick.length === 0 && node.entries > 0 && alive[NORTH] !== 0) {
+      // South on lead may spend an entry to put North in (HANDOFF §13.79). Phase 1
+      // enumerates this action; without it the recovery found no candidate that
+      // composes the target (KQJ84|T2, 64 layouts).
+      for (const card of cardsOf(alive[NORTH])) candidates.push({ seat: NORTH, card });
+    }
 
     if (isDeclarer(seat)) {
       // A void declarer discards automatically (HANDOFF §13.44): it is not a

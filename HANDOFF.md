@@ -1491,3 +1491,28 @@ rootVectors = 23 个向量，与 reached 精确相等的：0 个 ✗
 3. 无论哪种，都应先补一条**以 KQJ84|T2 为基准**的失败回归 ✗→✓，再改实现 ✓。
 
 **当前不改代码** ✓；诊断输出仅 `DSH_ROUTE_DEBUG=1` 时打印 ✓。
+
+### 13.79 修复：恢复器漏了「南领出时花进手改由北领出」（用户指正）（2026-11-30）
+
+**我先前的"粗键前沿被覆盖"诊断是错的** ✗ —— 用户重新跑根节点后指出：前沿的 23 个向量里**确实包含与 `reached` 完全相同的 54/64 向量** ✓，所以覆盖说不成立 ✗。
+
+**真正的差异在动作枚举** ✗：
+
+- 值搜索（`plan-extract.ts:285-287`）允许 **南家领出且进手 > 0 时，花进手改由北家领出** ✓；
+- 恢复器 `walk()` 只枚举了"北家领出时免费交南家" ✓，**漏掉反方向** ✗ → 根节点只有南家的 T、2 两个候选 ✗ → 都拼不出目标向量 ✗ → 键 0、`complete=false` ✗。
+
+**修复**：在 `walk()` 的候选枚举里补上镜像动作：
+
+```ts
+if (seat === SOUTH && node.trick.length === 0 && node.entries > 0 && alive[NORTH] !== 0) {
+  for (const card of cardsOf(alive[NORTH])) candidates.push({ seat: NORTH, card });
+}
+```
+
+**验证**：
+
+- `KQJ84|T2`：`complete=false`（键 0）→ **`complete=true`**（**键 8336** ✗→✓），赢 **54/64** ✓（与 `reached` 一致 ✓）；
+- 新增 `tests/recover-kqj84.test.ts`（2 项）：`complete=true` + 54/64 ✓；逐布局经 `routeValue` **严格重放与 `reached` 一致** ✓；
+- 回归：`recover-kqj84` 2 + `recover-aqj92` 2 + `recover-qj` 2 + `recover-akt83` 2 + `recover-collision` 2 + `recover-declarer` 4 + `plan-entry` 2 = **16 项全绿** ✓；`tsc -b` 通过 ✓。
+
+**结论**：无需退回细键搜索、无需重构前沿表 ✓（与用户判断一致 ✓）。
