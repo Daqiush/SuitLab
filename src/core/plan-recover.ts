@@ -235,6 +235,13 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
           return walk(childOf(node, cand.seat, cand.card), target);
         }
       }
+      if (process.env.DSH_ROUTE_DEBUG) {
+        console.log(
+          `[route-debug] declarer has no candidate composing the target: seat=${seat} ` +
+            `leader=${node.leader} trick=${JSON.stringify(node.trick)} tricksNS=${node.tricksNS} ` +
+            `entries=${node.entries} want=${target} candidates=${candidates.length}`,
+        );
+      }
       return false;
     }
 

@@ -1419,3 +1419,29 @@ complete=false | 路线键 595 | 赢 8/16 | score=5200300
 - 回归：`recover-aqj92` 2 + `recover-qj` 2 + `recover-akt83` 2 + `recover-collision` 2 + `recover-declarer` 4 + `plan-entry` 2 + `route-answer` 2 = **16 项全绿** ✓；`tsc -b` 通过 ✓。
 
 `plan-recover.ts` 内的诊断输出只在 `DSH_ROUTE_DEBUG=1` 时打印 ✓（默认静默 ✓）。
+
+### 13.76 第二份错误报告复现：KQJ84|T2 目标 4（南领出、进手 ∞）（2026-11-30）
+
+```
+题: 北 KQJ84 / 南 T2 / 南领出 / 目标 4 / 北家进手 ∞ / 轮数上限 5 / 64 分布
+layouts 64 | 成功率 88.3540% | 目标 4
+complete=false | 键 0 | 赢 54/64
+```
+
+值搜索正常（54/64 ✓），**路线恢复在根节点就失败** ✗，一个键都没写入 ✗：
+
+```
+[route-debug] declarer has no candidate composing the target:
+  seat=0(南) leader=0(南) trick=[] tricksNS=0 entries=Infinity
+  want=1,0,0,1,…,0（64 项，54 个 1）
+  candidates=2                      ← 南家只有 T、2
+```
+
+即：庄家节点要求"某个候选的**子前沿里存在与目标向量精确相等**的向量" ✗（`vectors.some(v => v.join(',') === target)` ✓），但**两个候选都不满足** ✗ → 根节点直接 `return false` ✗。
+
+**与第一份报告不同**：这次不是 stuck ✗（§13.75 已修 ✓），而是**目标向量在子前沿中找不到** ✗。可能原因（假设，未验证）：
+
+1. 阶段 1 为子局面存的**前沿被 `pruneFrontier` 剪枝** ✗，而根选中的那个向量恰好不在其中 ✗；
+2. 或阶段 1 与阶段 2 对**根节点向量的选定约定**不同 ✗（例如根取的是"某组防守下的较差值" ✗，而庄家节点的匹配要求"某个动作单独达成" ✗）。
+
+**下一步**：打印两个候选前沿的实际向量集合（数量 + 与目标的逐位差异 ✓），确认是"剪掉了"还是"约定不同" ✓，再决定修法 ✓。诊断输出仅 `DSH_ROUTE_DEBUG=1` 时打印 ✓。
