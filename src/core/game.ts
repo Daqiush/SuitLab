@@ -142,7 +142,7 @@ export class Game {
   /** Seat that led the trick currently shown on the table. */
   trickLeader: Seat = SOUTH;
 
-  /** Position before each North/South card, so 回退一张牌 can step back. */
+  /** Position before each North/South card, so 回退 can step back. */
   private history: GameSnapshot[] = [];
 
   /** Completed tricks, in order (leader plus the four cards actually played). */
