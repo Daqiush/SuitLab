@@ -745,6 +745,7 @@ function syncDealInputs(): void {
 
 function syncUrl(fixed: boolean): void {
   const url = new URL(window.location.href);
+  const timing = url.searchParams.has('timing');
   if (fixed && problem) {
     url.searchParams.set('n', handText(problem.north));
     url.searchParams.set('s', handText(problem.south));
@@ -753,6 +754,7 @@ function syncUrl(fixed: boolean): void {
     url.searchParams.set('leader', problem.openingLeader === NORTH ? 'n' : 's');
   } else {
     url.search = '';
+    if (timing) url.searchParams.set('timing', '1');
   }
   history.replaceState(null, '', url);
 }
