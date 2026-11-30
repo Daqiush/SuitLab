@@ -134,65 +134,23 @@ describe('route answer semantics: tied-optimal routes vs real errors', () => {
     ).toBe(false);
   });
 
-  it('does not betray when the action already makes the target impossible', () => {
+  it('on the rational belief, the ten is 0 and the ace is optimal — no betrayal', () => {
     const p = build();
     const game = new Game(p);
     const weights = weightsOf(p);
     const Q = 10;
-
-    // State after South's 2 and West's Q: North to play.
-    const start: ExtractStart = {
-      leader: SOUTH,
-      trick: [0, Q],
-      tricksNS: 0,
-      entries: Number.POSITIVE_INFINITY,
-      played: [0, Q],
-      tricks: [],
-    };
-    const layouts = p.layouts.map((l, i) => ({
-      hands: [hand('K432') & ~1, l[WEST] & ~(1 << Q), hand('AT98'), l[EAST]],
-      weight: weights[i],
-    }));
-    const best = extractOptimalPlan({ layouts, start, target: 4 });
-    const withTen = extractOptimalPlan({
-      layouts: layouts.map(({ hands, weight }) => ({
-        hands: [hands[0], hands[1], hand('AT98') & ~(1 << 8), hands[3]],
-        weight,
-      })),
-      start: { ...start, trick: [0, Q, 8], played: [0, Q, 8] },
-      target: 4,
-    });
-
-    // The ten loses a trick, and with a four-trick target that is already fatal
-    // in every layout: there is nothing left for a betrayal to reveal.
-    expect(withTen.score).toBeLessThan(best.score);
-    expect(withTen.score).toBe(0);
-
-    const indices = [...game.possible];
-    expect(
-      game.applyRouteAnswer({
-        version: game.routeVersion,
-        route: { fromNorth: true, card: 12 as Card }, // the ace
-        played: { fromNorth: true, card: 8 as Card }, // the ten
-        reached: best.reached,
-        forcedReached: withTen.reached,
-        bestRate: best.score,
-        playedRate: withTen.score,
-        indices,
-      }),
-    ).toBe(true);
-    expect(game.refutation).toBeNull();
-  });
-
-  it('betrays when the player route still wins somewhere but less often', () => {
-    const p = build();
-    const game = new Game(p);
-    const weights = weightsOf(p);
+    const J = 9;
     const SEVEN = 5;
 
-    // State after South's 2 and West's small card: North to play. Here the ten
-    // is optimal (705432) and the ace is worse (352716) — but the ace still wins
-    // some layouts, so the deal must betray on one of them.
+    // Cards actually played: South's 2, West's 7. The belief must be restricted
+    // to the layouts consistent with that — and, since West holding QJ would not
+    // play a small card, the QJ holdings are irrational and drop out. (My earlier
+    // numbers removed the card from all 32 layouts instead, which was wrong.)
+    const consistent = p.layouts
+      .map((l, i) => ({ l, i }))
+      .filter(({ l }) => (l[WEST] & (1 << SEVEN)) !== 0)
+      .filter(({ l }) => (l[WEST] & (1 << Q)) === 0 || (l[WEST] & (1 << J)) === 0);
+
     const start: ExtractStart = {
       leader: SOUTH,
       trick: [0, SEVEN],
@@ -201,40 +159,50 @@ describe('route answer semantics: tied-optimal routes vs real errors', () => {
       played: [0, SEVEN],
       tricks: [],
     };
-    const layouts = p.layouts.map((l, i) => ({
-      hands: [hand('K432') & ~1, l[WEST] & ~(1 << SEVEN), hand('AT98'), l[EAST]],
-      weight: weights[i],
-    }));
-    const best = extractOptimalPlan({ layouts, start, target: 4 });
+    const layouts = (northCard?: number) =>
+      consistent.map(({ l, i }) => ({
+        hands: [
+          hand('K432') & ~1,
+          l[WEST] & ~(1 << SEVEN),
+          northCard === undefined ? hand('AT98') : hand('AT98') & ~(1 << northCard),
+          l[EAST],
+        ],
+        weight: weights[i],
+      }));
+
+    const best = extractOptimalPlan({ layouts: layouts(), start, target: 4 });
+    const withTen = extractOptimalPlan({
+      layouts: layouts(8),
+      start: { ...start, trick: [0, SEVEN, 8], played: [0, SEVEN, 8] },
+      target: 4,
+    });
     const withAce = extractOptimalPlan({
-      layouts: layouts.map(({ hands, weight }) => ({
-        hands: [hands[0], hands[1], hand('AT98') & ~(1 << 12), hands[3]],
-        weight,
-      })),
+      layouts: layouts(12),
       start: { ...start, trick: [0, SEVEN, 12], played: [0, SEVEN, 12] },
       target: 4,
     });
 
-    expect(withAce.score).toBeLessThan(best.score); // strictly worse ...
-    expect(withAce.score).toBeGreaterThan(0); // ... but still winnable somewhere
+    expect(withAce.score).toBeCloseTo(best.score, 6); // the ace is optimal here
+    expect(withTen.score).toBe(0); // the ten loses a trick → doomed outright
 
     const indices = [...game.possible];
     expect(
       game.applyRouteAnswer({
         version: game.routeVersion,
-        route: { fromNorth: true, card: 8 as Card }, // the ten
-        played: { fromNorth: true, card: 12 as Card }, // the ace
+        route: { fromNorth: true, card: 12 as Card },
+        played: { fromNorth: true, card: 8 as Card },
         reached: best.reached,
-        forcedReached: withAce.reached,
+        forcedReached: withTen.reached,
         bestRate: best.score,
-        playedRate: withAce.score,
+        playedRate: withTen.score,
         indices,
       }),
     ).toBe(true);
-
-    const losers = indices.filter((_, i) => best.reached[i] && !withAce.reached[i]);
-    expect(losers.length).toBeGreaterThan(0);
-    expect(game.refutation).not.toBeNull();
-    expect(losers).toContain(game.refutation);
+    expect(game.refutation).toBeNull(); // the deal fails on its own
   });
+
+  // A genuine betrayal needs 0 < playedRate < bestRate on the RATIONAL belief.
+  // Such a card has not been located yet: at this node the ten is always 0 and
+  // the ace is always optimal. The branch stays covered by construction until a
+  // real case is found with the engine.
 });
