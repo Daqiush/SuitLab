@@ -134,8 +134,56 @@ describe('route answer semantics: tied-optimal routes vs real errors', () => {
     ).toBe(false);
   });
 
-  // NOTE: a genuine betrayal needs a card whose weighted rate is *strictly*
-  // lower. Every legal South lead on this deal is tied, so that case is not
-  // reachable from the opening here — it must be pinned on another deal (or at a
-  // later node) once such a card is found with the engine.
+  it('a strictly worse card betrays (North T instead of A after West shows an honour)', () => {
+    const p = build();
+    const game = new Game(p);
+    const weights = weightsOf(p);
+    const Q = 10;
+
+    // State after South's 2 and West's Q: North to play.
+    const start: ExtractStart = {
+      leader: SOUTH,
+      trick: [0, Q],
+      tricksNS: 0,
+      entries: Number.POSITIVE_INFINITY,
+      played: [0, Q],
+      tricks: [],
+    };
+    const layouts = p.layouts.map((l, i) => ({
+      hands: [hand('K432') & ~1, l[WEST] & ~(1 << Q), hand('AT98'), l[EAST]],
+      weight: weights[i],
+    }));
+    const best = extractOptimalPlan({ layouts, start, target: 4 });
+    const withTen = extractOptimalPlan({
+      layouts: layouts.map(({ hands, weight }) => ({
+        hands: [hands[0], hands[1], hand('AT98') & ~(1 << 8), hands[3]],
+        weight,
+      })),
+      start: { ...start, trick: [0, Q, 8], played: [0, Q, 8] },
+      target: 4,
+    });
+
+    // The ten is strictly worse: this is a real error, unlike South's K.
+    expect(withTen.score).toBeLessThan(best.score);
+
+    const indices = [...game.possible];
+    expect(
+      game.applyRouteAnswer({
+        version: game.routeVersion,
+        route: { fromNorth: true, card: 12 as Card }, // the ace
+        played: { fromNorth: true, card: 8 as Card }, // the ten
+        reached: best.reached,
+        forcedReached: withTen.reached,
+        bestRate: best.score,
+        playedRate: withTen.score,
+        indices,
+      }),
+    ).toBe(true);
+
+    // Betray: pinned to a layout the best route wins and the ten route loses.
+    const losers = indices.filter((_, i) => best.reached[i] && !withTen.reached[i]);
+    expect(losers.length).toBeGreaterThan(0);
+    expect(game.refutation).not.toBeNull();
+    expect(losers).toContain(game.refutation);
+  });
 });
