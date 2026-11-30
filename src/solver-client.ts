@@ -138,13 +138,17 @@ export class SolverClient {
    * game can pin the deal. Heavy (seconds on a full deal), so it never runs on
    * the main thread.
    */
-  optimalRoute(input: OptimalRouteInput): Promise<{ reached: boolean[]; complete: boolean }> {
+  optimalRoute(input: OptimalRouteInput): Promise<{
+    reached: boolean[];
+    complete: boolean;
+    action: { fromNorth: boolean; card: Card };
+  }> {
     return new Promise((resolve, reject) => {
       const requestId = this.nextRequestId++;
       this.pending.set(requestId, {
         kind: 'route',
         resolve: (value) =>
-          resolve(value as unknown as { reached: boolean[]; complete: boolean }),
+          resolve(value as unknown as { reached: boolean[]; complete: boolean; action: { fromNorth: boolean; card: Card } }),
         reject,
         timer: null,
       });

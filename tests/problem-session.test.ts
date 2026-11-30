@@ -41,7 +41,11 @@ function fakePayload(overrides: Partial<ProblemPayload> = {}): ProblemPayload {
 
 class DeferredRequester implements SolverRequester {
   /** The route entry is not exercised by these session tests. */
-  async optimalRoute(): Promise<{ reached: boolean[]; complete: boolean }> {
+  async optimalRoute(): Promise<{
+    reached: boolean[];
+    complete: boolean;
+    action: { fromNorth: boolean; card: Card };
+  }> {
     throw new Error('optimalRoute not used in this test');
   }
   readonly pendingManual: Array<{

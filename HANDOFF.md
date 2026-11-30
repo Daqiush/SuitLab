@@ -1045,3 +1045,12 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 - 验证：`route-answer` 4 + `route-pinning` 3 + `problem-session` 6 + `solver-worker` 7 = **20 项通过**；`tsc -b` 通过。
 
 **仍未做**：协议响应只带 `reached`/`complete`，**还没有**回传"出牌前路线的本节点动作"与请求时版本 —— `main.ts` 接入时需一并补上（并让请求绑定**出牌前**状态）；`H` 未接入；实际界面仍直接用 `Game`，不经过 `GameHost.onRoute`。
+
+### 13.55 协议回传「出牌前路线在本节点的动作」（2026-11-30）
+
+- `optimal-route` 响应新增 `action: { fromNorth, card }`：请求绑定**出牌前**状态（`leader/trick/tricksNS/entries/played/tricks` + 南北余牌 + 已亮防守牌），Worker 抽出路线后用同一状态求 `plan.lead(view, leader)` 或 `plan.follow(view, seat)` 得到**该路线在此节点的动作**。
+- 于是 `Game.applyRouteAnswer` 需要的四件东西齐了：`route`（本节点动作）、`played`（玩家实际所出）、`reached`/`indices`（逐布局结果）、`version`（请求时由 `game.routeVersion` 取，apply 时比对 `positionVersion`）。
+- client / session 的返回类型同步带上 `action`；`DeferredRequester` 测试桩同步。
+- 验证：`tsc -b` 通过；`route-answer` 4 + `route-pinning` 3 + `problem-session` 6 + `solver-worker` 7 + `plan-entry` 2 = **22 项通过**。
+
+**仍未做**：① 尚**没有** Worker 级测试断言"回传的 `action` 确为出牌前路线的动作"（现有 `solver-worker.test.ts` 未覆盖 `optimal-route`）；② `main.ts` 的预取/缓存/应用；③ `H` 未接入。

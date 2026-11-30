@@ -15,7 +15,7 @@ export interface SolverRequester {
   measureLine(input: MeasureLineInput): Promise<number>;
   optimalRoute(
     input: OptimalRouteInput,
-  ): Promise<{ reached: boolean[]; complete: boolean }>;
+  ): Promise<{ reached: boolean[]; complete: boolean; action: { fromNorth: boolean; card: Card } }>;
   defenderClasses(solverId: number): Promise<[Card, Card[]][]>;
   cancel(): void;
 }
@@ -81,6 +81,7 @@ export class ProblemSession {
   async optimalRoute(input: Omit<OptimalRouteInput, 'solverId'>): Promise<{
     reached: boolean[];
     complete: boolean;
+    action: { fromNorth: boolean; card: Card };
   } | null> {
     const solverId = this.problem?.solverId;
     if (solverId === undefined) return null;

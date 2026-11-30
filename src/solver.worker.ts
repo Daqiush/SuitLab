@@ -15,7 +15,7 @@
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
-import { EAST, WEST } from './core/dd';
+import { EAST, NORTH, WEST, type Seat } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
@@ -73,7 +73,11 @@ export interface SolverRegistry {
    * Solve the verified optimal route for the layouts still possible and return
    * its per-layout outcome, aligned to `input.possible`.
    */
-  optimalRoute(input: OptimalRouteInput): { reached: boolean[]; complete: boolean };
+  optimalRoute(input: OptimalRouteInput): {
+    reached: boolean[];
+    complete: boolean;
+    action: { fromNorth: boolean; card: Card };
+  };
 }
 
 export function createSolverRegistry(): SolverRegistry {
@@ -132,7 +136,24 @@ export function createSolverRegistry(): SolverRegistry {
         },
         target: entry.payload.target,
       });
-      return { reached: result.reached, complete: result.complete };
+      // The route's own move at the requested node: the caller passes the
+      // PRE-play state, so this is the move the player is being judged against.
+      const seat = ((input.leader + input.trick.length) % 4) as Seat;
+      const view = {
+        leader: input.leader,
+        trick: input.trick,
+        tricksNS: input.tricksNS,
+        north: input.north,
+        south: input.south,
+        entries: input.entries,
+        played: input.played,
+        tricks: input.tricks,
+      };
+      const action =
+        input.trick.length === 0
+          ? result.plan.lead(view, input.leader)
+          : { fromNorth: seat === NORTH, card: result.plan.follow(view, seat)! };
+      return { reached: result.reached, complete: result.complete, action };
     },
     measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);

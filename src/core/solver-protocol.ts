@@ -46,9 +46,9 @@ export interface MeasureLineInput {
 }
 
 /**
- * Ask the worker for the verified optimal *route*'s per-layout outcome, so the
- * game can pin the deal to a layout that route wins (or betrays). The answer is
- * aligned to `possible`.
+ * Ask the worker for the verified optimal *route* chosen at the *pre-play*
+ * state: its own move at that node plus its per-layout outcome, so the game can
+ * both pin the deal and judge whether the player followed that route.
  */
 export interface OptimalRouteInput {
   solverId: number;
@@ -81,7 +81,9 @@ export type SolverRequest =
 export type SolverResponse =
   | { type: 'completed'; requestId: number; solverId: number; problem: ProblemPayload | null }
   | { type: 'line-rate'; requestId: number; rate: number }
-  | { type: 'optimal-route'; requestId: number; reached: boolean[]; complete: boolean }
+  | { type: 'optimal-route'; requestId: number; reached: boolean[]; complete: boolean;
+      /** The route's own move at the requested (pre-play) node. */
+      action: { fromNorth: boolean; card: Card } }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }
