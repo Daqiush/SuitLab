@@ -643,12 +643,9 @@ export class LineSolver {
   }
 
   private key(belief: readonly number[], state: LineState): string {
-    let signature = '';
-    for (let i = 0; i < belief.length; i += 8) {
-      let word = 0;
-      for (let j = 0; j < 8 && i + j < belief.length; j++) word = word * 131 + belief[i + j] + 1;
-      signature += `${word.toString(36)}.`;
-    }
+    // Number-based base-131 packing loses integer precision with eight layout
+    // indices; two different beliefs can then share a memo entry.
+    const signature = belief.join(',');
     const trick = state.trick.map((c) => (c == null ? 'x' : c.toString(36))).join('');
     return `${signature}|${state.south},${state.north},${state.westPlayed},${state.eastPlayed}|${state.leader}|${trick}|${state.entries}|${state.tricksNS}`;
   }

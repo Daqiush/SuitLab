@@ -189,6 +189,7 @@ export class Game {
 
   constructor(problem: Problem) {
     this.problem = problem;
+    this.randomiseTies = Game.randomiseTiesByDefault;
     this.north = problem.north;
     this.south = problem.south;
     this.northEntries = problem.northEntries;

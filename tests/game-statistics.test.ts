@@ -39,8 +39,12 @@ describe('statistics ignore the engine’s private steering', () => {
     expect(view.possibleLayouts).toBeGreaterThanOrEqual(game.possible.length);
     expect(view.possibleLayouts).toBeGreaterThan(game.possible.length);
 
-    const rates = game.options().map((option) => option.winRate);
-    expect(view.bestWinRate).toBeCloseTo(Math.max(...rates, 0), 12);
+    // The displayed metric is the opening-weight mistake ledger; options()
+    // instead rates the next decision on the now narrower visible belief.
+    expect(view.bestWinRate).toBeCloseTo(bad.winRate, 12);
+    expect(view.bestWinRate).toBeLessThan(game.problem.successRate);
+    expect(game.deviation).toBeNull();
+    game.applyMeasuredRate(view.bestWinRate);
     expect(game.deviation).not.toBeNull();
     expect(game.deviation!.rate).toBeLessThan(game.deviation!.bestRate);
   });
