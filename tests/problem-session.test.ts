@@ -45,6 +45,9 @@ class DeferredRequester implements SolverRequester {
     reached: boolean[];
     complete: boolean;
     action: { fromNorth: boolean; card: Card };
+    forcedReached?: boolean[];
+    bestRate: number;
+    playedRate: number;
   }> {
     throw new Error('optimalRoute not used in this test');
   }

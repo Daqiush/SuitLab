@@ -458,8 +458,20 @@ function render(): void {
 }
 
 async function playCard(fromNorth: boolean, card: Card): Promise<void> {
-  if (!game || game.status !== 'playing' || busy) return;
+  if (!game || game.status !== 'playing' || busy || warmingUp) return;
   if (!moveFor(fromNorth, card)) return;
+
+  // Apply the verified route answer for THIS position before the card lands
+  // (HANDOFF §13.54): a version-tagged answer cannot be applied afterwards.
+  const instanceId = game.instanceId;
+  const version = game.routeVersion;
+  const answer = await routeAnswerFor();
+  if (!game || game.instanceId !== instanceId || game.routeVersion !== version) {
+    return; // the position moved on while we waited
+  }
+  if (answer) {
+    game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
+  }
 
   try {
     game.play(fromNorth, card);
@@ -470,6 +482,65 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
 
   render();
   void refreshRate();
+  prefetchRoute();
+}
+
+// ---- verified route answers (HANDOFF §13.64–13.66) -------------------------
+
+interface RouteAnswer {
+  route: { fromNorth: boolean; card: Card };
+  reached: boolean[];
+  forcedReached?: boolean[];
+  bestRate: number;
+  playedRate: number;
+  indices: number[];
+}
+
+/** Answers keyed by `(instanceId, version)`: a new deal also starts at version 0. */
+const routeCache = new Map<string, RouteAnswer>();
+const routeInFlight = new Set<string>();
+let warmingUp = false;
+
+const routeKey = (instanceId: number, version: number): string => `${instanceId}:${version}`;
+
+/**
+ * The answer for the position on the table, from cache or from the worker. The
+ * request is bound to the instance and version it was made for, and an answer
+ * that no longer matches is dropped rather than applied to a different state.
+ */
+async function routeAnswerFor(): Promise<RouteAnswer | null> {
+  if (!game) return null;
+  const instanceId = game.instanceId;
+  const version = game.routeVersion;
+  const key = routeKey(instanceId, version);
+  const cached = routeCache.get(key);
+  if (cached) return cached;
+
+  const input = game.routeInput();
+  const { instanceId: _id, version: _version, ...request } = input;
+  const answer = await session.optimalRoute(request);
+  if (!answer || !game || game.instanceId !== instanceId || game.routeVersion !== version) {
+    return null;
+  }
+  const payload: RouteAnswer = {
+    route: answer.action,
+    reached: answer.reached,
+    forcedReached: answer.forcedReached,
+    bestRate: answer.bestRate,
+    playedRate: answer.playedRate,
+    indices: input.possible,
+  };
+  routeCache.set(key, payload);
+  return payload;
+}
+
+/** Warm the next position's answer while the player is thinking. */
+function prefetchRoute(): void {
+  if (!game || game.status !== 'playing') return;
+  const key = routeKey(game.instanceId, game.routeVersion);
+  if (routeCache.has(key) || routeInFlight.has(key)) return;
+  routeInFlight.add(key);
+  void routeAnswerFor().finally(() => routeInFlight.delete(key));
 }
 
 /**

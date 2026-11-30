@@ -161,8 +161,7 @@ export function createSolverRegistry(): SolverRegistry {
       // decides whether the deal betrays, without any double-dummy shortcut.
       let forcedReached: boolean[] | undefined;
       let forcedScore = result.score;
-      const played = input.playedCard;
-      if (played.card !== action.card || played.fromNorth !== action.fromNorth) {
+      const played = input.playedCard;      if (played && (played.card !== action.card || played.fromNorth !== action.fromNorth)) {
         const handSeat = played.fromNorth ? NORTH : SOUTH;
         const forcedLayouts = layouts.map((layout) => {
           const hands = [...layout.hands];

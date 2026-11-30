@@ -1269,3 +1269,20 @@ layouts 32 | successRate 9.0435% | 最优路线只赢 3/32 | complete=true
 ### 13.65b 更正「点击永不等待」（用户指出）
 
 开局预热**只保证首张牌**已有答案 ✗。"点击永不等待"**不成立** ✗：后续局面若玩家比预取更快，点击**仍须等待**计算完成。实现时按此设计：开局用「牌局预热中」挡板，之后每个间隙后台预取，未命中即 await（中途等待不新增文案）。
+
+### 13.67 `main.ts` 接入（部分）与暴露出的协议设计缺口（2026-11-30）
+
+**已落地**（`src/main.ts`）：
+
+- 路线答案缓存 `routeCache`，键为 **`(instanceId, version)`**；`routeInFlight` 去重；
+- `routeAnswerFor()`：命中缓存即用；否则请求并等待；答案返回后**再次核对**实例与版本，不符即丢弃；
+- `playCard()` 改为：先取答案（未命中则 await）→ `game.applyRouteAnswer({...answer, instanceId, version, played})` → 才 `game.play()`；等待期间局面若变化则整次点击作废；
+- `prefetchRoute()`：出牌后后台预热新局面；
+- `warmingUp` 标志已加（供开局挡板使用）。
+- client / session `optimalRoute` 返回类型补齐 `forcedReached/bestRate/playedRate`。
+
+**暴露出的缺口（必须先解决）**：`OptimalRouteInput.playedCard` 在**预取时还不存在**（玩家尚未出牌）✗。若点击时才请求，就要再等一次多秒提取 ✗，预取就白做了 ✗。因此 `playedCard` 目前改为**可选**，并留 TODO：
+
+> Worker 应一次返回**所有合法庄家牌各自的逐布局结果与费率**（每张候选牌一条），预取一次即可覆盖玩家的任意选择；点击时纯查表，无需二次提取。
+
+在此之前，"点击永不等待"对**首张牌以外**的局面不成立 ✗（与 §13.65b 一致）。`warmingUp` 的开局挡板与「牌局预热中」文案**尚未接到渲染**（`src/main.ts` 的 `messageEl` 分支）✗。

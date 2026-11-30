@@ -142,13 +142,23 @@ export class SolverClient {
     reached: boolean[];
     complete: boolean;
     action: { fromNorth: boolean; card: Card };
+    forcedReached?: boolean[];
+    bestRate: number;
+    playedRate: number;
   }> {
     return new Promise((resolve, reject) => {
       const requestId = this.nextRequestId++;
       this.pending.set(requestId, {
         kind: 'route',
         resolve: (value) =>
-          resolve(value as unknown as { reached: boolean[]; complete: boolean; action: { fromNorth: boolean; card: Card } }),
+          resolve(value as unknown as {
+            reached: boolean[];
+            complete: boolean;
+            action: { fromNorth: boolean; card: Card };
+            forcedReached?: boolean[];
+            bestRate: number;
+            playedRate: number;
+          }),
         reject,
         timer: null,
       });

@@ -66,8 +66,13 @@ export interface OptimalRouteInput {
   entries: number;
   played: Card[];
   tricks: { leader: Seat; cards: (Card | null)[] }[];
-  /** What the player actually played (the route's move is judged against it). */
-  playedCard: { fromNorth: boolean; card: Card };
+  /**
+   * What the player played (the route's move is judged against it). Optional:
+   * a prefetch runs before the player has chosen, so it cannot supply this.
+   * TODO(§13.67): return per-card outcomes for every legal declarer card so the
+   * prefetch can answer a click without a second (multi-second) extraction.
+   */
+  playedCard?: { fromNorth: boolean; card: Card };
 }
 
 export type SolverRequest =
