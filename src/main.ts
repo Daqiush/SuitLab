@@ -591,7 +591,9 @@ function forcedRouteFor(
 
 /** Warm the next position's optimal route while the player is thinking. */
 function prefetchRoute(): void {
-  if (!game || game.status !== 'playing') return;
+  // A completed trick remains on the table until it is collected. It is not
+  // a declarer decision, so there is no route action to look up yet.
+  if (!game || !game.northSouthToPlay) return;
   void optimalRouteFor(game.instanceId, game.routeVersion);
 }
 
@@ -950,6 +952,7 @@ document.addEventListener('click', (event) => {
   if (game.clearTrick()) {
     render();
     void refreshRate();
+    prefetchRoute();
   }
 });
 
