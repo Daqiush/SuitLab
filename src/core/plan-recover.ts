@@ -241,6 +241,20 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
             `leader=${node.leader} trick=${JSON.stringify(node.trick)} tricksNS=${node.tricksNS} ` +
             `entries=${node.entries} want=${target} candidates=${candidates.length}`,
         );
+        for (const cand of candidates) {
+          const vectors = childVectors(node, cand.seat, cand.card);
+          console.log(`  card=${cand.card} run=${vectors ? vectors.length : 'null'}`);
+          for (const v of (vectors ?? []).slice(0, 3)) {
+            const row = v.join(',');
+            const diff = row
+              .split(',')
+              .map((value, i) => (value === target.split(',')[i] ? '' : `[${i}:${value}≠${target.split(',')[i]}]`))
+              .filter(Boolean)
+              .slice(0, 6)
+              .join(' ');
+            console.log(`    equal=${row === target} diff=${diff || '无'} ${row.slice(0, 60)}…`);
+          }
+        }
       }
       return false;
     }
