@@ -3,6 +3,8 @@ import type { Card } from './cards';
 export type DefensiveAction = Card | null;
 
 export interface FrozenRationalEvent {
+  readonly publicKey: string;
+  readonly supportBefore: readonly number[];
   readonly observed: DefensiveAction;
   readonly allowed: ReadonlyMap<number, readonly DefensiveAction[]>;
 }
@@ -24,6 +26,7 @@ export class RationalHistory {
   observe(
     observed: DefensiveAction,
     allowedAtDecision: ReadonlyMap<number, readonly DefensiveAction[]>,
+    publicKey: string,
   ): RationalHistory {
     const allowed = new Map<number, readonly DefensiveAction[]>();
     for (const layout of this.layouts) {
@@ -34,7 +37,10 @@ export class RationalHistory {
       allowed.set(layout, [...options]);
     }
     const remaining = this.layouts.filter((layout) => allowed.get(layout)!.includes(observed));
-    return new RationalHistory(remaining, [...this.events, { observed, allowed }]);
+    return new RationalHistory(remaining, [
+      ...this.events,
+      { publicKey, supportBefore: [...this.layouts], observed, allowed },
+    ]);
   }
 
   status(desiredLayouts: readonly number[]): 'supported' | 'no-rational-layout' | 'no-desired-layout' {
