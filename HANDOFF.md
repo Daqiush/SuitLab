@@ -1398,3 +1398,24 @@ complete=false | 路线键 595 | 赢 8/16 | score=5200300
 **最可能的原因（假设，未验证）**：§13.44 记录的已知限制 —— `walk()` **没有回溯** ✗：一旦某个庄家动作或某组防守向量匹配成功，更深处的失败会**立即返回 false**，不会再试其它匹配 ✗。本牌例 `进手 0` ✓ 且 16 个分布 ✓，很可能存在需要换一种匹配的分支 ✓。
 
 **下一步**：给 `walk()` 加**带回滚的回溯** ✗→✓（只在日志显示确属该原因后再加 ✓），并补一条以本题为基准的回归测试 ✓。
+
+### 13.75 修复：stuck 子局面在路线恢复中返回 null（用户错误报告的根因）（2026-11-30）
+
+**根因**：`childVectors()` 在 `advance()` 返回 null（**stuck**：剩余每墩必失）时返回 `null` ✗，而**阶段 1 在同样情形返回终局值** ✓ —— 代码里那行注释本身就写着"stuck: phase 1 returns the terminal value" ✗。两阶段不一致，导致整条分支被判为不可恢复 ✗：
+
+```
+[route-debug] no child vectors: seat=1(西) card=null(垫牌)
+  want=-1…-1,0  leader=2(北) trick=[Q,K,T]  hands 里只剩布局15
+```
+
+该局面：西家缺门只能垫牌 ✓，北家赢进后**进手为 0** ✗、南家已缺门 ✗ → `nextLead` 判 `stuck` ✓ → `advance` 返回 null ✗ → 恢复失败 ✗。
+
+**修复**：`advance` 返回 null 时，先结算该墩（`tricksNS` 加上本墩归属 ✓）再返回 `[terminalVector(settled)]` ✓，与阶段 1 一致 ✓。
+
+**验证**：
+
+- 复现：`complete=false`（595 键，赢 8/16）→ 修复后 **`complete=true`**（644 键，赢 8/16，score 不变 ✓）；
+- 新增 `tests/recover-aqj92.test.ts`（2 项）：完整路线 + 8/16（50%）✓；逐布局经 `routeValue` **严格重放一致** ✓；
+- 回归：`recover-aqj92` 2 + `recover-qj` 2 + `recover-akt83` 2 + `recover-collision` 2 + `recover-declarer` 4 + `plan-entry` 2 + `route-answer` 2 = **16 项全绿** ✓；`tsc -b` 通过 ✓。
+
+`plan-recover.ts` 内的诊断输出只在 `DSH_ROUTE_DEBUG=1` 时打印 ✓（默认静默 ✓）。

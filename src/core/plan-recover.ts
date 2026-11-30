@@ -147,7 +147,19 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     let child = childOf(node, seat, card);
     while (child.trick.length === 4) {
       const next = advance(child);
-      if (next === null) return null; // stuck: phase 1 returns the terminal value
+      if (next === null) {
+        // Stuck (every remaining trick is lost): phase 1 answers with the terminal
+        // value here, so phase 2 must too — returning null broke whole branches
+        // (AQJ92|T765, target 5, entries 0).
+        const resolved = resolveTrick(child.leader, child.trick)!;
+        return [
+          terminalVector({
+            ...child,
+            trick: [],
+            tricksNS: child.tricksNS + (resolved.nsTrick ? 1 : 0),
+          }),
+        ];
+      }
       child = next;
     }
     if (child.hands.every((h) => h === null)) return null;
