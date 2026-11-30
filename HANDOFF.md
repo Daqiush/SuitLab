@@ -1516,3 +1516,20 @@ if (seat === SOUTH && node.trick.length === 0 && node.entries > 0 && alive[NORTH
 - 回归：`recover-kqj84` 2 + `recover-aqj92` 2 + `recover-qj` 2 + `recover-akt83` 2 + `recover-collision` 2 + `recover-declarer` 4 + `plan-entry` 2 = **16 项全绿** ✓；`tsc -b` 通过 ✓。
 
 **结论**：无需退回细键搜索、无需重构前沿表 ✓（与用户判断一致 ✓）。
+
+### 13.80 浏览器控制台：主线程 message 处理器 222ms（无错误）（2026-11-30）
+
+用户控制台输出：
+
+```
+[Violation] main.ts:60  'message' handler took 222ms
+```
+
+**要点**：
+
+1. **没有错误** ✓ —— 不是"后台求解失败" ✗，说明 §13.75／§13.79 两处修复后该题路线请求成功 ✓；
+2. `main.ts:60` 只是 **Worker.onmessage 的转发** ✓（`this.handler?.({data})` ✓），222ms 全部发生在**被调用的处理器链**里 ✓：`SolverClient.receive` ✓ 及其 Promise 后续 ✓（我的 `requestRoute()` 就在其中调用 `routeInput()` ✓）；
+3. **注意**：防守搜索那 300–360ms 运行在 **Worker 内** ✓（`GameHost.command()` ✓），不会阻塞主线程 ✓；但**界面目前直接使用 `Game`** ✗（§13.49 记录 ✓），所以 `game.play()` 的防守搜索**确实在主线程** ✗ —— 点击时的 `[Violation]` 可能来自它 ✓；
+4. 本次这条发生在 **message 到达时** ✗（不是点击时 ✗），故更可能来自**消息处理器里的同步续作**（`routeInput()` ✓ / `render()` ✓）。
+
+**下一步**：给处理器链加**分段计时**（仅 `?timing=1` ✓），区分是 `routeInput()` ✓、`render()` ✓ 还是其它 ✓；确认后再决定优化点 ✓。不要据 222ms 这个数字猜 ✗。
