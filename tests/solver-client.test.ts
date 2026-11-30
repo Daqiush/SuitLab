@@ -155,4 +155,33 @@ describe('SolverClient', () => {
     workers[0].reply({ type: 'failed', requestId: 1, error: 'boom' });
     await expect(solved).rejects.toThrow('boom');
   });
+
+  it('delivers an optimal-route response to its waiting request', async () => {
+    const { client, workers } = setup();
+    const route = client.optimalRoute({
+      solverId: 1,
+      possible: [0],
+      north: 1,
+      south: 2,
+      westPlayed: 0,
+      eastPlayed: 0,
+      leader: SOUTH,
+      trick: [],
+      tricksNS: 0,
+      entries: Infinity,
+      played: [],
+      tricks: [],
+    });
+    const requestId = workers[0].posted[0].requestId;
+    const answer = {
+      reached: [true],
+      complete: true,
+      action: { fromNorth: false, card: 1 as never },
+      bestRate: 1,
+      playedRate: 1,
+    };
+    workers[0].reply({ type: 'optimal-route', requestId, ...answer });
+
+    await expect(route).resolves.toEqual(answer);
+  });
 });

@@ -49,7 +49,7 @@ export class SolverCancelledError extends Error {
 
 interface Pending {
   kind: 'manual' | 'random' | 'measure' | 'classes' | 'route';
-  resolve: (value: SolvedProblem | ProblemPayload | null | number | [Card, Card[]][]) => void;
+  resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: unknown;
   seed?: number;
@@ -234,6 +234,16 @@ export class SolverClient {
         return;
       case 'line-rate':
         entry.resolve(response.rate);
+        return;
+      case 'optimal-route':
+        entry.resolve({
+          reached: response.reached,
+          complete: response.complete,
+          action: response.action,
+          forcedReached: response.forcedReached,
+          bestRate: response.bestRate,
+          playedRate: response.playedRate,
+        });
         return;
       case 'defender-classes':
         entry.resolve(response.classes);
