@@ -1321,3 +1321,21 @@ layouts 32 | successRate 9.0435% | 最优路线只赢 3/32 | complete=true
 **诊断**：用户指出并已证实 —— `routeAuthoritative` 只跳过旧**钉分布**分支 ✓，但 `Game.play()` 仍在主线程调用 `evaluateNsMove()`、`bestRate()`、`successSet()` ✗，这约 300ms 就是跟随出牌时点击到落桌的延迟 ✗。故"逻辑层测试通过"**不能**推出"跟随最优路线时点击即时响应" ✗。
 
 **下一步（沿该路径定位）**：`routeAuthoritative = true` 时，`play()` 应连这些旧路径计算一并跳过（它们只服务于旧的判优/钉分布），只保留应用路线答案与推进牌局。
+
+### 13.70 定位结果：380ms **不在**旧判优路径（推翻假设）（2026-11-30）
+
+用户判断"`routeAuthoritative` 只跳过钉分布分支，`evaluateNsMove()`/`bestRate()`/`successSet()` 仍在主线程" ✓。我把这三处（以及 `measureRate`）在主线程逐一计时（`debug/play_breakdown.ts`，`AKT83|5`，`game.play(false, 5)`）：
+
+```
+game.play(false, 5) 总耗时：381.5ms
+  evaluateNsMove: 0.8ms
+  bestRate      : 0.6ms
+  measureRate   : 0.0ms
+  successSet    : 未被调用（routeAuthoritative 已跳过）
+```
+
+**结论**：这三处合计不到 2ms ✗；`successSet` 根本没执行 ✗。**380ms 花在别处** —— 最可能是 `advance()`（防守自动出牌的搜索，游戏核心逻辑，不能省）。
+
+因此：跳过旧判优路径**不会**改善点击延迟 ✗（该假设被实测推翻 ✗）；要降这部分延迟只能从 `advance()`/防守搜索入手。
+
+**下一步**：给 `advance()`（及其内部防守选牌）单独计时，确认 380ms 的归属后再决定优化方向。
