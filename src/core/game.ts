@@ -580,6 +580,24 @@ export class Game {
   }
 
   /**
+   * Pin the deal to the layouts the *verified optimal route* actually wins
+   * (HANDOFF §13.52). `reached` is aligned to `indices`; layouts that route
+   * cannot win are dropped. It only ever *narrows* `possible`, so an answer that
+   * arrives after further play can never widen the belief again.
+   */
+  applyOptimalRoute(reached: boolean[], indices: number[]): void {
+    const keep = new Set<number>();
+    for (let i = 0; i < reached.length && i < indices.length; i++) {
+      if (reached[i]) keep.add(indices[i]);
+    }
+    const narrowed = this.possible.filter((index) => keep.has(index));
+    if (narrowed.length > 0 && narrowed.length < this.possible.length) {
+      this.possible = narrowed;
+      this.beliefVersion += 1;
+    }
+  }
+
+  /**
    * Take the exposed-line rate computed elsewhere (the solver worker, or a
    * direct `measureRate()` call) and record a deviation when it dropped.
    */

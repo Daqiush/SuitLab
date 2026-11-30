@@ -1022,3 +1022,13 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 
 - `extractOptimalPlan()` 对完整 `N AKT83 / S 5`、目标 4、进手无限的 **128 个分布**实测约 **9.17 秒**，恢复路线约 **40,469** 个公开键；在 1GB Node 堆上完成。这是单一牌例的一次试跑，尚未对每个布局严格重放，也不能证明随机题都能在 10 秒内完成。
 - 目前 `Game.play()` 仍用 `line.successSet(this.possible, afterState)` 与 `losingLayoutFor()` 选实际分布；尚未调用 `extractOptimalPlan()`。`rational.ts` 的互相理性迭代仍标记为 provisional，历史支持集 `H` 未接入。故本分支是**已验证的路线提取基础**，还不是题意完整的游戏版本。
+
+### 13.53 路线接入分布选择（第一步：收窄）（2026-11-30）
+
+- `Game.applyOptimalRoute(reached, indices)`：把 `possible` 收窄到**已验证最优路线真正赢下**的布局；**只收窄、不放宽**，所以异步答案晚到也不会把已排除的布局放回来。
+- `GameHost` 新增 `onRoute` 钩子（与既有 `onRate` 同形：**读缓存答案**，拉取本身在 host 之外）：`command()` 里若答案已到就调用 `applyOptimalRoute`。
+- Worker 管道（提交 `b76bbd1`）：请求 `optimal-route` → registry 按 `possible` 组布局、扣掉已亮防守牌、调 `extractOptimalPlan`（`complete=false` 抛错）→ 返回逐布局 `reached`（对齐 `possible`）；client/session 异步暴露，不占主线程。
+- 新增 `tests/route-pinning.test.ts`（3 项）：收窄正确；**永不放宽**（陈旧答案不能恢复已排除布局）；host 经 `onRoute` 应用。
+- 验证：`tsc -b` 通过；`route-pinning` 3 + `problem-session` 6 + `plan-entry` 2 + `solver-worker` 7 = 18 项通过。
+
+**尚未做**：`main.ts` 尚未真正把 `optimalRoute` 请求发出去（现在只有管道与钩子）；**背叛/钉失败分布**仍走旧的 `losingLayoutFor`，未改用路线；`H` 未接入。
