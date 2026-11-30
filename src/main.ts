@@ -472,6 +472,7 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
   const timing = new URLSearchParams(location.search).has('timing');
   const clickedAt = performance.now();
   let routeDoneAt = clickedAt;
+  let playDoneAt = clickedAt;
 
   busy = true;
   render();
@@ -503,16 +504,19 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
     routeDoneAt = performance.now();
     game.applyRouteAnswer({ ...answer, instanceId, version, played: { fromNorth, card } });
     game.play(fromNorth, card);
+    playDoneAt = performance.now();
+  } finally {
+    busy = false;
+    const renderAt = performance.now();
+    render();
     if (timing) {
       console.log(
-        `[timing] 点击→答案 ${(routeDoneAt - clickedAt).toFixed(1)}ms | ` +
-          `答案→落桌 ${(performance.now() - routeDoneAt).toFixed(1)}ms | ` +
+        `[timing] 点击→路线答案 ${(routeDoneAt - clickedAt).toFixed(1)}ms | ` +
+          `防守选牌+推进 ${(playDoneAt - routeDoneAt).toFixed(1)}ms | ` +
+          `渲染 ${(performance.now() - renderAt).toFixed(1)}ms | ` +
           `合计 ${(performance.now() - clickedAt).toFixed(1)}ms`,
       );
     }
-  } finally {
-    busy = false;
-    render();
     void refreshRate();
   }
   prefetchRoute();
