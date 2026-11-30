@@ -85,7 +85,7 @@ describe('AT98|K432: tied-optimal routes with different winning sets', () => {
 
     expect(
       game.applyRouteAnswer({
-        version: game.routeVersion,
+        instanceId: game.instanceId, version: game.routeVersion,
         route: { fromNorth: false, card: 0 as Card }, // the extractor's pick: the 2
         played: { fromNorth: false, card: 11 as Card }, // the player: the K
         reached: best.reached,

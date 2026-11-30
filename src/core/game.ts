@@ -166,6 +166,12 @@ export class Game {
    * requested for and ignored once this moves past it (HANDOFF §13.54).
    */
   private positionVersion = 0;
+  /**
+   * Unique per `Game` object. A new deal also starts at version 0, so an answer
+   * must be matched on the instance as well as the version (HANDOFF §13.65).
+   */
+  private static nextInstanceId = 1;
+  readonly instanceId: number = Game.nextInstanceId++;
   /** Last `options()` result, keyed by belief version plus visible state. */
   private optionsCache: { key: string; value: MoveOption[] } | null = null;
   /** Last measured exposed-line rate (set by the worker result or locally). */
@@ -207,6 +213,7 @@ export class Game {
 
   /** Restart the deal, replaying the same tie choices given by `plan`. */
   restart(plan: number[] = []): void {
+    this.positionVersion += 1;
     this.north = this.problem.north;
     this.south = this.problem.south;
     this.eastPlayed = 0;
@@ -315,6 +322,7 @@ export class Game {
    * has one (odometer order). Returns false when every branch was visited.
    */
   nextBranch(): boolean {
+    this.positionVersion += 1;
     for (let index = this.branchPlan.length - 1; index >= 0; index--) {
       const total = this.branchChoices[index] ?? 1;
       const choice = this.branchPlan[index] ?? 0;
@@ -609,6 +617,8 @@ export class Game {
    *   route loses, taken from the legal, historically plausible set.
    */
   applyRouteAnswer(answer: {
+    /** The instance the request was made for; a new deal starts at version 0 too. */
+    instanceId: number;
     version: number;
     route: { fromNorth: boolean; card: Card };
     played: { fromNorth: boolean; card: Card };
@@ -618,6 +628,7 @@ export class Game {
     playedRate: number;
     indices: number[];
   }): boolean {
+    if (answer.instanceId !== this.instanceId) return false;
     if (answer.version !== this.positionVersion) return false;
 
     // The route the player actually committed to (equal to the best one when the
@@ -1117,6 +1128,7 @@ export class Game {
 
   /** Clear the finished trick and move on to the next one. */
   clearTrick(): boolean {
+    this.positionVersion += 1;
     if (!this.awaitingClear) return false;
     this.awaitingClear = false;
     this.trick = [];

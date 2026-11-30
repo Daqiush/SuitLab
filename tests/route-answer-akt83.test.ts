@@ -101,7 +101,7 @@ describe('AKT83|5: picking the wrong opening leader is a real, partial error', (
 
     expect(
       game.applyRouteAnswer({
-        version: game.routeVersion,
+        instanceId: game.instanceId, version: game.routeVersion,
         route: actionOf(best),
         played: { fromNorth: true, card: 12 as Card }, // the error: let North lead
         reached: best.reached,
@@ -126,7 +126,7 @@ describe('AKT83|5: picking the wrong opening leader is a real, partial error', (
 
     expect(
       game.applyRouteAnswer({
-        version: game.routeVersion,
+        instanceId: game.instanceId, version: game.routeVersion,
         route: actionOf(best),
         played: actionOf(best), // follow the route
         reached: best.reached,
@@ -151,7 +151,7 @@ describe('AKT83|5: picking the wrong opening leader is a real, partial error', (
 
     expect(
       game.applyRouteAnswer({
-        version: game.routeVersion - 1, // tagged before that move
+        instanceId: game.instanceId, version: game.routeVersion - 1, // tagged before that move
         route: actionOf(best),
         played: actionOf(best),
         reached: best.reached,

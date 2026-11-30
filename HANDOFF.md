@@ -1253,3 +1253,19 @@ layouts 32 | successRate 9.0435% | 最优路线只赢 3/32 | complete=true
 **耗时事实**：`AKT83|5` 128 分布一次提取约 6–8 秒（开局最贵）；信念收窄后变快（`AT98|K432` 32 分布约 4 秒）。预热把首例成本挡在开局，间隙预取把后续成本藏在玩家思考时间里。
 
 **状态**：本片只定稿设计并记录，**代码尚未改** ✗。`src/main.ts` 需要给 `Game` 补一个"导出当前公开局面（供 `OptimalRouteInput`）"的访问器，或复用既有 `exposedSteps()/consistentLayouts()` 并补 `westPlayed/eastPlayed/leader/trick/tricksNS/entries`。
+
+### 13.65 缓存身份：实例 + 版本（用户指出）（2026-11-30）
+
+**用户指出**：`play()`/`restore()` 递增 `positionVersion`，但 `restart()`/`clearTrick()` **不递增**，且新建的 `Game` 也从 0 开始 —— 只按 `version` 缓存会把上一局/上一墩的答案用到新局面。
+
+**已修**：
+
+- `Game.instanceId`（类静态自增，每个 `Game` 唯一）；`applyRouteAnswer` 现在**同时校验** `instanceId` 与 `version`，任一不符即返回 false；
+- `restart()`、`nextBranch()`、`clearTrick()` 三处补上 `positionVersion += 1`（无条件递增，即使该调用本身返回 false）；
+- 新增 `tests/route-cache-identity.test.ts`（5 项，用轻量牌例，只验门禁不跑重提取）：跨实例拒绝（两者都在版本 0 ✓）；`restart()` 后旧答案失效；`nextBranch()` 后失效；`clearTrick()` 递增版本并失效；`undo` 后失效。
+
+验证：`tsc -b` 通过；`route-cache-identity` **5 项全通过**；`route-answer` 2 项、`route-answer-akt83` 4 项仍全通过。
+
+### 13.65b 更正「点击永不等待」（用户指出）
+
+开局预热**只保证首张牌**已有答案 ✗。"点击永不等待"**不成立** ✗：后续局面若玩家比预取更快，点击**仍须等待**计算完成。实现时按此设计：开局用「牌局预热中」挡板，之后每个间隙后台预取，未命中即 await（中途等待不新增文案）。
