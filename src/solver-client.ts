@@ -11,6 +11,7 @@ import {
   RANDOM_SOLVE_TIMEOUT_MS,
   type ManualSolveInput,
   type MeasureLineInput,
+  type OptimalRouteInput,
   type ProblemPayload,
   type SolverRequest,
   type SolverResponse,
@@ -47,7 +48,7 @@ export class SolverCancelledError extends Error {
 }
 
 interface Pending {
-  kind: 'manual' | 'random' | 'measure' | 'classes';
+  kind: 'manual' | 'random' | 'measure' | 'classes' | 'route';
   resolve: (value: SolvedProblem | ProblemPayload | null | number | [Card, Card[]][]) => void;
   reject: (error: Error) => void;
   timer: unknown;
@@ -129,6 +130,25 @@ export class SolverClient {
         timer: null,
       });
       this.ensureWorker().postMessage({ type: 'measure-line', requestId, input });
+    });
+  }
+
+  /**
+   * Ask the worker for the verified optimal route's per-layout outcome, so the
+   * game can pin the deal. Heavy (seconds on a full deal), so it never runs on
+   * the main thread.
+   */
+  optimalRoute(input: OptimalRouteInput): Promise<{ reached: boolean[]; complete: boolean }> {
+    return new Promise((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      this.pending.set(requestId, {
+        kind: 'route',
+        resolve: (value) =>
+          resolve(value as unknown as { reached: boolean[]; complete: boolean }),
+        reject,
+        timer: null,
+      });
+      this.ensureWorker().postMessage({ type: 'optimal-route', requestId, input });
     });
   }
 

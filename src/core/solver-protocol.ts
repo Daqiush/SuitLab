@@ -45,10 +45,34 @@ export interface MeasureLineInput {
   consistent: number[];
 }
 
+/**
+ * Ask the worker for the verified optimal *route*'s per-layout outcome, so the
+ * game can pin the deal to a layout that route wins (or betrays). The answer is
+ * aligned to `possible`.
+ */
+export interface OptimalRouteInput {
+  solverId: number;
+  /** Layout indices still possible; the answer follows this order. */
+  possible: number[];
+  /** The declarer's remaining cards (identical in every layout). */
+  north: number;
+  south: number;
+  /** Cards the defence has already shown. */
+  westPlayed: number;
+  eastPlayed: number;
+  leader: Seat;
+  trick: (Card | null)[];
+  tricksNS: number;
+  entries: number;
+  played: Card[];
+  tricks: { leader: Seat; cards: (Card | null)[] }[];
+}
+
 export type SolverRequest =
   | { type: 'solve-manual'; requestId: number; input: ManualSolveInput }
   | { type: 'generate-random'; requestId: number; seed: number }
   | { type: 'measure-line'; requestId: number; input: MeasureLineInput }
+  | { type: 'optimal-route'; requestId: number; input: OptimalRouteInput }
   | { type: 'defender-classes'; requestId: number; solverId: number }
   | { type: 'game-view'; requestId: number; solverId: number }
   | { type: 'game-command'; requestId: number; solverId: number; command: GameCommand }
@@ -57,6 +81,7 @@ export type SolverRequest =
 export type SolverResponse =
   | { type: 'completed'; requestId: number; solverId: number; problem: ProblemPayload | null }
   | { type: 'line-rate'; requestId: number; rate: number }
+  | { type: 'optimal-route'; requestId: number; reached: boolean[]; complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }
@@ -69,6 +94,7 @@ export function isTerminalSolverResponse(value: unknown): value is SolverRespons
   return (
     type === 'completed' ||
     type === 'line-rate' ||
+    type === 'optimal-route' ||
     type === 'defender-classes' ||
     type === 'game-view' ||
     type === 'timed-out' ||

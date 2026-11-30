@@ -40,6 +40,10 @@ function fakePayload(overrides: Partial<ProblemPayload> = {}): ProblemPayload {
 }
 
 class DeferredRequester implements SolverRequester {
+  /** The route entry is not exercised by these session tests. */
+  async optimalRoute(): Promise<{ reached: boolean[]; complete: boolean }> {
+    throw new Error('optimalRoute not used in this test');
+  }
   readonly pendingManual: Array<{
     input: ManualSolveInput;
     resolve: (solved: SolvedProblem | null) => void;

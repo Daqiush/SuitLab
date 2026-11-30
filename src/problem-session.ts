@@ -6,13 +6,16 @@
 
 import { problemFromPayload, type Problem } from './core/problem';
 import type { Card } from './core/cards';
-import type { ManualSolveInput, MeasureLineInput } from './core/solver-protocol';
+import type { ManualSolveInput, MeasureLineInput, OptimalRouteInput } from './core/solver-protocol';
 import { SolverCancelledError, type SolvedProblem } from './solver-client';
 
 export interface SolverRequester {
   solveManual(input: ManualSolveInput): Promise<SolvedProblem | null>;
   generateRandom(): Promise<SolvedProblem>;
   measureLine(input: MeasureLineInput): Promise<number>;
+  optimalRoute(
+    input: OptimalRouteInput,
+  ): Promise<{ reached: boolean[]; complete: boolean }>;
   defenderClasses(solverId: number): Promise<[Card, Card[]][]>;
   cancel(): void;
 }
@@ -65,6 +68,24 @@ export class ProblemSession {
     if (solverId === undefined) return null;
     try {
       return await this.requester.measureLine({ solverId, steps, consistent });
+    } catch (error) {
+      this.options.onError?.(error);
+      return null;
+    }
+  }
+
+  /**
+   * Ask the worker for the verified optimal route's per-layout outcome. Heavy,
+   * so it never runs on the main thread; the UI applies the answer when it lands.
+   */
+  async optimalRoute(input: Omit<OptimalRouteInput, 'solverId'>): Promise<{
+    reached: boolean[];
+    complete: boolean;
+  } | null> {
+    const solverId = this.problem?.solverId;
+    if (solverId === undefined) return null;
+    try {
+      return await this.requester.optimalRoute({ solverId, ...input });
     } catch (error) {
       this.options.onError?.(error);
       return null;

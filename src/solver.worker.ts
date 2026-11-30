@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Solver worker endpoint.
  *
  * Exact solving is CPU-bound, so it runs off the main thread. The endpoint is
@@ -14,6 +14,8 @@
 
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
+import { extractOptimalPlan } from './core/plan-recover';
+import { EAST, WEST } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
@@ -21,6 +23,7 @@ import type { Card } from './core/cards';
 import type {
   ManualSolveInput,
   MeasureLineInput,
+  OptimalRouteInput,
   ProblemPayload,
   SolverRequest,
   SolverResponse,
@@ -66,6 +69,11 @@ export interface SolverRegistry {
   classes(solverId: number): [Card, Card[]][];
   /** The deal's engine, hosted here so the UI never solves on its own thread. */
   host(solverId: number): GameHost;
+  /**
+   * Solve the verified optimal route for the layouts still possible and return
+   * its per-layout outcome, aligned to `input.possible`.
+   */
+  optimalRoute(input: OptimalRouteInput): { reached: boolean[]; complete: boolean };
 }
 
 export function createSolverRegistry(): SolverRegistry {
@@ -96,8 +104,37 @@ export function createSolverRegistry(): SolverRegistry {
       }
       return entry.host;
     },
-    measure(input) {
+    optimalRoute(input) {
       const entry = solvers.get(input.solverId);
+      if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
+      const weights = layoutWeights(entry.payload.north, entry.payload.south, entry.payload.layouts);
+      const layouts = input.possible.map((index: number) => {
+        const layout = entry.payload.layouts[index];
+        return {
+          hands: [
+            input.south,
+            layout[WEST] & ~input.westPlayed,
+            input.north,
+            layout[EAST] & ~input.eastPlayed,
+          ],
+          weight: weights[index],
+        };
+      });
+      const result = extractOptimalPlan({
+        layouts,
+        start: {
+          leader: input.leader,
+          trick: input.trick,
+          tricksNS: input.tricksNS,
+          entries: input.entries,
+          played: input.played,
+          tricks: input.tricks,
+        },
+        target: entry.payload.target,
+      });
+      return { reached: result.reached, complete: result.complete };
+    },
+    measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
       // Denominator is every layout; ruled-out branches just keep playing
       // optimally because the forced cards do not match there.
@@ -163,6 +200,12 @@ export function handleSolverRequest(
           type: 'line-rate',
           requestId: request.requestId,
           rate: registry.measure(request.input),
+        };
+      case 'optimal-route':
+        return {
+          type: 'optimal-route',
+          requestId: request.requestId,
+          ...registry.optimalRoute(request.input),
         };
       case 'defender-classes':
         return {
