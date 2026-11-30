@@ -1231,3 +1231,25 @@ layouts 32 | successRate 9.0435% | 最优路线只赢 3/32 | complete=true
 验证：`tsc -b` 通过；`route-answer-akt83` **3 项全通过**。
 
 **待办**：`AT98|K432` 版测试应随之退休或只保留"并列最优"一项（其背叛项本就不存在）；`main.ts` 预取/缓存/应用；`H`。
+
+### 13.64 `main.ts` 接入设计定稿（用户决定，2026-11-30）
+
+**用户决定**：**开局就挡住玩家**（先生成首局面路线再开局，点击永不等待）✓；预热期显示 **「牌局预热中」**（此文案经用户许可；其余提示仍不得自行添加）✓。
+
+**实现形状**（`src/main.ts`，`playCard` 在 460 行附近）：
+
+1. 开局：`game.routeAuthoritative = true`；置 `warmingUp = true`（挡住 `playCard`、显示「牌局预热中」）；请求 `session.optimalRoute({...出牌前局面...})`；答案到达后按 `version` 缓存、清 `warmingUp`、`render()`；
+2. `playCard(fromNorth, card)`：
+   ```ts
+   const version = game.routeVersion;
+   const answer = routeCache.get(version) ?? await requestRoute(version);
+   if (answer) game.applyRouteAnswer({ ...answer, played: { fromNorth, card }, version });
+   game.play(fromNorth, card);     // 先应用答案，再出牌
+   ```
+   未命中即 await（中途等待不新增文案）；**绝不回退**旧钉分布逻辑（`routeAuthoritative` 已使其在 `play()` 内失效）；
+3. 每次 `game.play` 之后（墩收牌、防守应答使局面稳定时）**后台预取**新局面的路线，按 `version` 入缓存；旧版本条目随即作废（`positionVersion` 在 `play()` 末尾与 `restore()` 递增）；
+4. `undo/restart/branch` 后同样按新 `version` 预取。
+
+**耗时事实**：`AKT83|5` 128 分布一次提取约 6–8 秒（开局最贵）；信念收窄后变快（`AT98|K432` 32 分布约 4 秒）。预热把首例成本挡在开局，间隙预取把后续成本藏在玩家思考时间里。
+
+**状态**：本片只定稿设计并记录，**代码尚未改** ✗。`src/main.ts` 需要给 `Game` 补一个"导出当前公开局面（供 `OptimalRouteInput`）"的访问器，或复用既有 `exposedSteps()/consistentLayouts()` 并补 `westPlayed/eastPlayed/leader/trick/tricksNS/entries`。
