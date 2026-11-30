@@ -1054,3 +1054,12 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 - 验证：`tsc -b` 通过；`route-answer` 4 + `route-pinning` 3 + `problem-session` 6 + `solver-worker` 7 + `plan-entry` 2 = **22 项通过**。
 
 **仍未做**：① 尚**没有** Worker 级测试断言"回传的 `action` 确为出牌前路线的动作"（现有 `solver-worker.test.ts` 未覆盖 `optimal-route`）；② `main.ts` 的预取/缓存/应用；③ `H` 未接入。
+
+### 13.56 Worker 级 `optimal-route` 测试（2026-11-30）
+
+`tests/optimal-route-worker.test.ts`（2 项）：
+
+1. **动作与逐布局结果**：真实牌例（北 `AKQ`／南 `2`／目标 2／进手 ∞）经 `handleSolverRequest({type:'optimal-route'})` 得到 `action`（合法北家牌、`fromNorth=true`）与 `reached`，并与**进程内 `extractOptimalPlan()`** 逐布局一致，`complete=true`；
+2. **分区正确**：`reached.length == possible.length`，赢的布局数 `>0` 且 `<= 总数`，并再次与进程内提取逐布局一致。
+
+（我第一版第 2 项写了个玩具计划去重放，触发无限递归；已改为与进程内提取逐布局比对这一可靠断言。）
