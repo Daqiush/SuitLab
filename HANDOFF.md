@@ -1017,3 +1017,8 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 - §13.18 测试的直接原因是 `Game.randomiseTiesByDefault=false` 只在 `restart()` 生效，构造函数仍以 `randomiseTies=true` 开始，使三次自称相同的局面可能见到不同防守牌。构造时应用静态设置；`tests/game-tie-default.test.ts` 先红后绿，冷/热测试通过。正常产品默认值仍为 `true`。
 - `tests/game-statistics.test.ts` 的旧断言把 `view.bestWinRate`（累计失误扣减账本）与下一节点 `options()` 的条件费率当成同一指标。依用户已确定的账本语义，改为核对所选失误对原始牌成功率的扣减，并在 `applyMeasuredRate()` 后才要求偏离记录。界面“当前最优”仍只显示账本；条件费率只参与提示牌和内部判定，不显示百分比。
 - 验证：`npx tsc -b --pretty false` 通过；`npm test -- --maxWorkers=1 --minWorkers=1` 为 **38 个文件、147 项全绿**（约 219 秒）。`master` 未改，工作仅在 `.worktrees/mainline`。
+
+### 13.52 下一阶段的实用范围检查（2026-11-30）
+
+- `extractOptimalPlan()` 对完整 `N AKT83 / S 5`、目标 4、进手无限的 **128 个分布**实测约 **9.17 秒**，恢复路线约 **40,469** 个公开键；在 1GB Node 堆上完成。这是单一牌例的一次试跑，尚未对每个布局严格重放，也不能证明随机题都能在 10 秒内完成。
+- 目前 `Game.play()` 仍用 `line.successSet(this.possible, afterState)` 与 `losingLayoutFor()` 选实际分布；尚未调用 `extractOptimalPlan()`。`rational.ts` 的互相理性迭代仍标记为 provisional，历史支持集 `H` 未接入。故本分支是**已验证的路线提取基础**，还不是题意完整的游戏版本。
