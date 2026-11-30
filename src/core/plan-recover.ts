@@ -156,7 +156,14 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
       return [terminalVector(child)];
     }
     const key = coarseStateKeyOf(child.hands, child.leader, child.trick, child.tricksNS, child.entries);
-    return frontiers.get(key) ?? null;
+    const found = frontiers.get(key);
+    if (found === undefined && process.env.DSH_ROUTE_DEBUG) {
+      console.log(
+        `[route-debug] frontier miss: key=${key} leader=${child.leader} trick=${JSON.stringify(child.trick)} ` +
+          `tricksNS=${child.tricksNS} entries=${child.entries} frontierSize=${frontiers.size}`,
+      );
+    }
+    return found ?? null;
   };
 
   /** Advance a finished trick deterministically (no decision to record). */
@@ -234,7 +241,19 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
     if (anyVoid) cardOptions.push(null);
 
     const perCard = cardOptions.map((card) => childVectors(node, seat, card));
-    if (perCard.some((vectors) => vectors === null || vectors.length === 0)) return false;
+    if (perCard.some((vectors) => vectors === null || vectors.length === 0)) {
+      if (process.env.DSH_ROUTE_DEBUG) {
+        perCard.forEach((vectors, k) => {
+          if (vectors === null || vectors.length === 0) {
+            console.log(
+              `[route-debug] no child vectors: seat=${seat} card=${cardOptions[k]} ` +
+                `want=${target} hands=${JSON.stringify(node.hands)} leader=${node.leader} trick=${JSON.stringify(node.trick)}`,
+            );
+          }
+        });
+      }
+      return false;
+    }
 
     const want = target.split(',').map(Number);
     const pick = new Array<Int8Array | null>(cardOptions.length).fill(null);
