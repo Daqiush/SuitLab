@@ -139,4 +139,26 @@ describe('AKT83|5: picking the wrong opening leader is a real, partial error', (
     expect(game.refutation).toBeNull();
     expect(game.possible).toEqual(indices.filter((_, i) => best.reached[i]));
   });
+
+  it('a stale answer is ignored once the position has moved on', () => {
+    const p = build();
+    const game = new Game(p);
+    const best = extractOptimalPlan({ layouts: layoutSet(p), start: START, target: 4 });
+    const indices = [...game.possible];
+
+    game.play(true, 12); // North's ace (the error), so the position advances
+    if (game.awaitingClear) game.clearTrick();
+
+    expect(
+      game.applyRouteAnswer({
+        version: game.routeVersion - 1, // tagged before that move
+        route: actionOf(best),
+        played: actionOf(best),
+        reached: best.reached,
+        bestRate: best.score,
+        playedRate: best.score,
+        indices,
+      }),
+    ).toBe(false);
+  });
 });
