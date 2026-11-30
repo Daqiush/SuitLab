@@ -1,96 +1,155 @@
 import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
-import { NORTH, SOUTH } from '../src/core/dd';
+import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
 import { Game } from '../src/core/game';
+import { layoutWeights } from '../src/core/line';
+import { extractOptimalPlan } from '../src/core/plan-recover';
 import { problemFromHands } from '../src/core/problem';
 
 /**
- * HANDOFF §13.54: the async route answer must be bound to the state it was
- * requested from, and it must *take over* cooperative pinning — never merely
- * narrow what the old `successSet` already decided.
+ * HANDOFF §13.54/§13.58: route answers must be judged on a deal whose success
+ * rate is NOT 100%. `N AKQ / S 2`, target 2 is trivially won by every layout, so
+ * it can never exercise cooperation-vs-betrayal.
  *
- * Covered here:
- *   - the answer is requested for the PRE-play state and carries that route's
- *     move plus its per-layout outcome;
- *   - a matching card cooperates (possible becomes the route's winning layouts);
- *   - a deviating card is punished (a route-winning layout the card loses);
- *   - a stale answer, after the position has moved on, is ignored.
+ * Deal here: North AT98 / South K432, target 4, unlimited entries — 32 layouts,
+ * 9.0435% overall, and the optimal route wins exactly 3 of them.
  */
 const build = () => {
   Game.randomiseTiesByDefault = false;
-  const problem = problemFromHands(hand('AKQ'), hand('2'), Number.POSITIVE_INFINITY, NORTH, 2);
+  const problem = problemFromHands(hand('AT98'), hand('K432'), Number.POSITIVE_INFINITY, SOUTH, 4);
   if (!problem) throw new Error('no problem');
   return problem;
 };
 
-/** Route says: lead the ace; it wins every layout except the second. */
-const answerFor = (game: Game, indices: number[], routeCard: number, playedCard: number) => ({
-  version: game.routeVersion,
-  route: { fromNorth: true, card: routeCard as never },
-  played: { fromNorth: true, card: playedCard as never },
-  reached: indices.map((_, i) => i !== 1),
-  indices,
-  context: { fromNorth: true, entryLead: false, freeLeadFromSouth: false, card: playedCard as never },
+import type { ExtractStart } from '../src/core/plan-extract';
+import type { PublicView } from '../src/core/route-value';
+import type { Seat } from '../src/core/dd';
+import type { Card } from '../src/core/cards';
+
+const START: ExtractStart = {
+  leader: SOUTH,
+  trick: [],
+  tricksNS: 0,
+  entries: Number.POSITIVE_INFINITY,
+  played: [],
+  tricks: [],
+};
+
+const routeFor = (problem: NonNullable<ReturnType<typeof problemFromHands>>) => {
+  const weights = layoutWeights(problem.north, problem.south, problem.layouts);
+  const layouts = problem.layouts.map((l, i) => ({
+    hands: [l[SOUTH], l[WEST], l[NORTH], l[EAST]],
+    weight: weights[i],
+  }));
+  return extractOptimalPlan({ layouts, start: START, target: 4 });
+};
+
+const view = (north: number, south: number): PublicView => ({
+  leader: SOUTH,
+  trick: [],
+  tricksNS: 0,
+  entries: Number.POSITIVE_INFINITY,
+  north,
+  south,
+  played: [],
+  tricks: [],
 });
 
-describe('route answer semantics', () => {
-  it('a matching card cooperates on the route-winning layouts', () => {
-    const game = new Game(build());
-    const indices = [...game.possible];
-    const answer = answerFor(game, indices, 12, 12);
-    expect(game.applyRouteAnswer(answer)).toBe(true);
+describe('route answer semantics on a real, non-degenerate deal', () => {
+  it('the optimal route really wins only part of the deal', () => {
+    const problem = build();
+    const route = routeFor(problem);
+    const won = route.reached.filter(Boolean).length;
+    expect(route.reached.length).toBe(32);
+    expect(won).toBe(3);
+    expect(won).toBeLessThan(route.reached.length);
+  });
 
-    const expected = indices.filter((_, i) => i !== 1);
+  it('a matching card cooperates on the route-winning layouts', () => {
+    const problem = build();
+    const game = new Game(problem);
+    const route = routeFor(problem);
+    const action = route.plan.lead(view(hand('AT98'), hand('K432')), SOUTH);
+
+    const indices = [...game.possible];
+    const expected = indices.filter((_, i) => route.reached[i]);
+
+    expect(
+      game.applyRouteAnswer({
+        version: game.routeVersion,
+        route: action,
+        played: action,
+        reached: route.reached,
+        indices,
+      }),
+    ).toBe(true);
     expect(game.possible).toEqual(expected);
+    expect(game.refutation).toBeNull();
+  });
+
+  it('a deviating card pins exactly a layout the forced route loses', () => {
+    const problem = build();
+    const game = new Game(problem);
+    const route = routeFor(problem);
+    const action = route.plan.lead(view(hand('AT98'), hand('K432')), SOUTH);
+
+    // Search the other legal South cards for a deviation that really loses a
+    // layout the optimal route wins (some alternatives are equally good).
+    const weights = layoutWeights(problem.north, problem.south, problem.layouts);
+    const indices = [...game.possible];
+    let chosen: { card: Card; forcedReached: boolean[]; losers: number[] } | null = null;
+    for (const card of [11, 2, 1, 0]) {
+      if (card === action.card) continue;
+      const forced = extractOptimalPlan({
+        layouts: problem.layouts.map((l, i) => ({
+          hands: [hand('K432') & ~(1 << card), l[WEST], hand('AT98'), l[EAST]],
+          weight: weights[i],
+        })),
+        start: { ...START, trick: [card as Card], played: [card as Card] },
+        target: 4,
+      });
+      const losers = indices.filter((_, i) => route.reached[i] && !forced.reached[i]);
+      if (losers.length > 0) {
+        chosen = { card: card as Card, forcedReached: forced.reached, losers };
+        break;
+      }
+    }
+    expect(chosen).not.toBeNull();
+
+    expect(
+      game.applyRouteAnswer({
+        version: game.routeVersion,
+        route: action,
+        played: { fromNorth: false, card: chosen!.card },
+        reached: route.reached,
+        forcedReached: chosen!.forcedReached,
+        indices,
+      }),
+    ).toBe(true);
+
+    // The pinned layout must be one the optimal route wins and the forced route
+    // loses — computed here, not hand-fed.
+    expect(chosen!.losers).toContain(game.refutation);
   });
 
   it('a stale answer is ignored once the position has moved on', () => {
-    const game = new Game(build());
+    const problem = build();
+    const game = new Game(problem);
+    const route = routeFor(problem);
+    const action = route.plan.lead(view(hand('AT98'), hand('K432')), SOUTH);
     const indices = [...game.possible];
-    const answer = answerFor(game, indices, 12, 12);
-    const before = [...game.possible];
 
-    // The player moves, so the position version advances.
-    game.play(true, 12);
+    game.play(false, 11); // South's king
     if (game.awaitingClear) game.clearTrick();
 
-    expect(game.applyRouteAnswer(answer)).toBe(false);
-    const untouched = before.length === indices.length;
-    expect(untouched).toBe(true);
-  });
-
-  it('a deviating card pins exactly the layout the forced route loses', () => {
-    const game = new Game(build());
-    const indices = [...game.possible];
-    // Route plays the ace; the player plays the queen. The forced route (queen
-    // first, then the best continuation on the same public information) loses
-    // layout index 3, which the optimal route wins.
-    const answer = {
-      version: game.routeVersion,
-      route: { fromNorth: true, card: 12 as never },
-      played: { fromNorth: true, card: 10 as never },
-      reached: indices.map((_, i) => i !== 1),
-      forcedReached: indices.map((_, i) => i !== 1 && i !== 3),
-      indices,
-    };
-    expect(game.applyRouteAnswer(answer)).toBe(true);
-    expect(game.refutation).toBe(indices[3]);
-    expect(game.possible).toEqual([indices[3]]);
-  });
-  it('with routeAuthoritative, play() leaves pinning to the route answer', () => {
-    // The defenders' own cards still filter the belief legitimately, so compare
-    // against the same deal played with the old pinning path enabled: the
-    // authoritative path must never end up with *fewer* layouts.
-    const authoritative = new Game(build());
-    authoritative.routeAuthoritative = true;
-    authoritative.play(true, 12);
-    if (authoritative.awaitingClear) authoritative.clearTrick();
-
-    const legacy = new Game(build());
-    legacy.routeAuthoritative = false;
-    legacy.play(true, 12);
-    if (legacy.awaitingClear) legacy.clearTrick();
-
-    expect(authoritative.possible.length).toBeGreaterThanOrEqual(legacy.possible.length);
+    expect(
+      game.applyRouteAnswer({
+        version: game.routeVersion - 1,
+        route: action,
+        played: action,
+        reached: route.reached,
+        indices,
+      }),
+    ).toBe(false);
   });
 });

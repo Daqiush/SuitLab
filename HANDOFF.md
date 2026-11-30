@@ -1079,3 +1079,32 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 验证：`tsc -b` 通过；`route-pinning` 2 + `route-answer` 4 + `game-host` + `problem-session` 6 + `solver-worker` 7 + `optimal-route-worker` 3 = **23 项通过**。
 
 **缺口 1（时序）仍未落到 UI**：`main.ts` 还没有"点击 → 若预取未完成则异步等待答案 → 应用（在 `play()` 之前）→ 才出牌"的流程；完整 128 分布约 9.17s，必须思考期预取。
+
+### 13.58 测试分布换到非退化牌例（用户质疑后）（2026-11-30）
+
+**用户质疑**：`N AKQ / S 2`、目标 2 是不是"100% 随便打"。**核实：是**。
+
+```
+layouts 512 | successRate 100.0000% | ddValues {3} | target 2
+```
+
+北家握 A K Q 三张顶牌，缺牌全在 Q 以下 → 每分布必得 3 墩 ≥ 目标 2。故该牌例上 `reached` 与 `forcedReached` **恒为全 true**，差集恒空 → **偏离/钉分布路径根本无法被真实触发**；此前 `route-answer` 的偏离用例只用手写向量，测的是逻辑、不是题意。
+
+**改用**：`北 AT98 / 南 K432 / 南领出 / 目标 4 / 进手 ∞`
+
+```
+layouts 32 | successRate 9.0435% | 最优路线只赢 3/32 | complete=true
+```
+
+小而真实、赢输分化明确，适合做钉分布基准。
+
+`tests/route-answer.test.ts` 重写（4 项，**全部真实计算，无手写向量**）：
+
+1. 最优路线**只赢 3/32**（不是全部）；
+2. 协作：`possible` 收窄到那 3 个（`refutation` 为 null）；
+3. **偏离**：搜索其余合法南家牌，取"最优路线赢 ∧ 被强制路线输"差集非空的那张；被强制路线由 **`extractOptimalPlan`（出牌后局面）真实计算**，断言 `refutation` 落在该差集中；
+4. 过期答案忽略（版本不符返回 false）。
+
+验证：`tsc -b` 通过；`route-answer` **4 项通过**。
+
+**遗留**：`route-pinning` 与 `optimal-route-worker` 仍在 `AKQ|2`（512 布局、100%）上 —— 前者测数据结构行为、后者测协议一致性，尚可；但若要覆盖"真实赢集"，也应换到 `AT98|K432`（32 布局）。
