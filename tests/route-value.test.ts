@@ -4,6 +4,8 @@ import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
 import { highestOf, lowestOf, routeValue, type Plan, type PublicView } from '../src/core/route-value';
 import { opponentLayouts, problemFromHands } from '../src/core/problem';
 import type { LineState } from '../src/core/line';
+import { outcomeAfterDefence } from '../src/core/rational';
+import { mutualRationalSupport } from '../src/core/rational-fixed-point';
 
 const A = 12;
 const K = 11;
@@ -76,6 +78,28 @@ const rowsFor = (kind: 'A' | 'B'): Map<string, number> => {
 };
 
 describe('route value', () => {
+  it('shows the real weak-dominance cycle after South 5, West 4, North Q', () => {
+    const p = {
+      hands: [hand('6'), hand('3'), hand('AJT987'), hand('K2')],
+      leader: SOUTH,
+      trick: [3, 2, 10],
+      tricksNS: 0,
+      entries: 0,
+      played: [3, 2, 10],
+      tricks: [],
+      target: 6,
+    };
+    const a = makePlan('A');
+    const b = makePlan('B');
+    const table = [
+      [outcomeAfterDefence(p, EAST, K, b), outcomeAfterDefence(p, EAST, 0, b)],
+      [outcomeAfterDefence(p, EAST, K, a), outcomeAfterDefence(p, EAST, 0, a)],
+    ];
+    // Rows B/A, columns East K/2: B dominates A if both defensive cards are
+    // admitted; K then dominates 2 against B alone; A re-enters against K.
+    expect(table).toEqual([[6, 7], [6, 1]]);
+    expect(mutualRationalSupport(table).status).toBe('cycle');
+  });
   it('scores an open layout: five cards, three tricks', () => {
     const hands = [hand('JT'), hand('987'), hand('AKQ'), hand('65432')];
     const plan: Plan = {
