@@ -38,7 +38,9 @@ describe('problem generation', () => {
     expect(southRate(12)).toBeCloseTo(0.528261, 5); // A
     expect(southRate(2)).toBeCloseTo(0.528261, 5); // 4
     expect(southRate(5)).toBeCloseTo(0.423913, 5); // 7
-    expect(southRate(9)).toBeCloseTo(0.5, 5); // J
+    // J wins 47.173913% under one public-information policy: the locally
+    // makeable W Q / E 9652 layout is sacrificed to win more other layouts.
+    expect(southRate(9)).toBeCloseTo(0.4717391304347826, 10); // J
   });
 
   it('enumerates every East/West layout of the missing cards', () => {
