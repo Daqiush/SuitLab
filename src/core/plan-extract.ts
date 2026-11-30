@@ -39,7 +39,8 @@ export interface ExtractInput {
    * instead of the full public history. Values stay correct and the cost drops
    * ~70x, but the route witness is then reused across histories and the replay
    * key no longer matches — phase 2 must regenerate keys per real history.
-   * Off by default so the current (correct) route extraction is unaffected.
+   * Off by default. The coarse plan rejects playback; use extractOptimalPlan
+   * from plan-recover for a playable route.
    */
   coarseMemo?: boolean;
   /**
@@ -378,11 +379,17 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   const route = expand(best.witness);
   const plan: Plan = {
     lead(view) {
+      if (input.coarseMemo) {
+        throw new Error('coarse search route is not playable; use extractOptimalPlan');
+      }
       const action = route.get(keyOfView(view));
       if (!action) throw new Error(`extractor route lacks a lead decision for ${keyOfView(view)}`);
       return { fromNorth: action.fromNorth, card: action.card };
     },
     follow(view) {
+      if (input.coarseMemo) {
+        throw new Error('coarse search route is not playable; use extractOptimalPlan');
+      }
       const action = route.get(keyOfView(view));
       if (!action) throw new Error(`extractor route lacks a follow decision for ${keyOfView(view)}`);
       return action.card;

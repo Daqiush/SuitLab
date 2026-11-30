@@ -994,3 +994,11 @@ Q/J 三分布（AT98|K432，目标 4），每模式独立进程：
 - 提速 ≈78×，峰值降 ≈35×；
 - 恢复入口只比纯粗键提取多 **+16ms / +3.4MB** —— 恢复本身便宜；**主导开销是它内部那次 `extractPlan`**（会生成见证与旧 `plan`）。按用户口径：**这只是"粗键搜索调用一次"，还不是纯值搜索内核**；抽成纯内核后恢复入口预期还能再省。
 - 交叉校验：恢复出的 242 个键 == 细键路径的 `routeSize` 242。
+
+### 13.49 可用路线入口（2026-11-30）
+
+- 隔离工作区已用 `git worktree move` 搬到主树忽略的 `.worktrees/mainline`；`master` 未改。
+- `extractOptimalPlan(input)` 是需要可重放路线时的入口：调用一次粗键搜索和路线恢复；若 `complete=false`，直接抛错。`recoverDeclarerRoute` 保留为可检查不完整结果的诊断入口。
+- `extractPlan({ coarseMemo: true })` 仍可供值、前沿和成本实验，但其 `plan` 明确拒绝重放，避免误把跨历史复用的旧见证当成路线。`extractPlan()` 默认继续使用细键。
+- 新增 `tests/plan-entry.test.ts`：Q/J 三分布经新入口逐布局严格重放；原始粗键 `plan` 不得用于重放。
+- 验证：`tsc -b` 通过；相关 9 个测试文件共 30 项通过。尚未抽纯值内核，也没有把粗键设成 `extractPlan()` 的默认值。

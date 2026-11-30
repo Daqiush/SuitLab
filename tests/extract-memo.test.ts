@@ -6,12 +6,7 @@ import { extractPlan } from '../src/core/plan-extract';
 import { recoverDeclarerRoute } from '../src/core/plan-recover';
 import { routeValue } from '../src/core/route-value';
 
-/**
- * WIP slice 1 (HANDOFF §13.37): the coarse decision-state memo must agree with
- * the fine public-history memo on *values*. Route recovery (phase 2) is not
- * written yet, so the coarse route's replay is a known failure and is pinned
- * with `it.fails` — the default path stays on the verified implementation.
- */
+/** Coarse and fine searches agree on values; recovered routes replay by public history. */
 const LAYOUTS: [west: string, east: string, weight: number][] = [
   ['J765', 'Q', 2.83],
   ['Q765', 'J', 2.83],

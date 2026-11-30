@@ -1,13 +1,7 @@
 /**
- * WIP slice 3 (HANDOFF §13.40): phase-2 route recovery, declarer nodes only.
- *
- * Rewritten to use the real basis: the phase-1 *complete* value frontier, queried
- * by coarse decision state (`extractPlan({ returnFrontiers: true })`). It never
- * patches eliminated layouts back — a layout outside a branch keeps its `-1` —
- * and it looks for a sub-vector that composes the target even when that
- * sub-vector is not the child's own top score (the Q/J mistake).
- *
- * Defender branches are walked but not recorded yet; `complete` stays false.
+ * Recover a complete conditional route from the coarse value frontier.
+ * The coarse cache stores values; each reached public history gets its own
+ * fine route key. Inactive layouts retain the `-1` marker.
  */
 
 import { cardsOf, type Card } from './cards';
@@ -311,4 +305,11 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
   };
 
   return { route, complete, plan, score: extracted.score, reached: extracted.reached };
+}
+
+/** Public entry for a playable optimal route. The raw coarse witness is value-only. */
+export function extractOptimalPlan(input: ExtractInput): RecoverResult {
+  const result = recoverDeclarerRoute(input);
+  if (!result.complete) throw new Error('could not recover a complete optimal route');
+  return result;
 }
