@@ -1603,3 +1603,14 @@ if (seat === SOUTH && node.trick.length === 0 && node.entries > 0 && alive[NORTH
 **先红测试的形态**（下一步）：找一个真实牌例，其中存在两条完整条件路线 `π₁`、`π₂`，它们**逐分布最坏结果相同** ✓（故当前会被折叠成一条 ✗），但对某个 `(D,c)` 的**达标情况或墩数不同** ✗；断言前沿**同时保留**两条（或其 `(D,c)` 覆盖等价） ✓ → 现状必失败 ✓。该牌例需用引擎搜索确定 ✓，不得凭手推指定 ✗。
 
 **范围**：本片**不动 `Game`** ✓（按实施顺序 ①→④）。
+
+### 13.85 账本改为同比例折减（2026-12-01）
+
+用户新例：开局成功 `6/10`；被合法性或理性历史排除的 6 份原有 4 份成功，仍存的 4 份原有 2 份成功。打错后，仍存的 4 份成功从 2 份降到 1 份，即保留比例 `1/2`；排除部分也从 4 份按 `1/2` 降到 2 份，展示结果应为 `(2+1)/10 = 3/10`。这取代 §13.19 的 `Q − mass×(best−chosen)`：
+
+```text
+Q_next = Q_prev × chosenRate / bestRate   (bestRate > 0)
+bestRate = 0 时没有可扣的相对机会，Q 不变；并列最优比值为 1。
+```
+
+`bestRate` 与 `chosenRate` 必须在同一当前信念上计算；观察或收牌本身不改 `Q`。当前代码仍以合法性集合 `consistent` 为这个信念；真正的历史理性支持集 `H` 尚未接入。`Game.play()` 已按比值更新账本，`main.ts` 展示和偏离红线改为直接同步该账本，不再拿 Worker 的旧 `rateAlongPath` 结果覆盖它；旧测量协议暂留供其它调用。`tests/game-metric-scope.test.ts` 钉住真实牌例中排除后的比值和旧回复不能覆盖账本。此前 `game-metric-scope`、`game-metric`、`game-statistics`、`problem-session` 共 18 项通过，`npm run build` 通过。

@@ -179,10 +179,10 @@ export class Game {
   /** Rate the current move started from, for the deviation message. */
   private pendingRateBase: number | null = null;
   /**
-   * Cumulative mistake-deduction ledger (HANDOFF §13.19): starts at the problem
-   * rate and loses `mass × (best − chosen)` on each declarer card, where `mass`
-   * is the current belief's share of the opening weight. Tied-optimal cards
-   * deduct nothing, so it never falls merely because layouts were excluded.
+   * Cumulative proportional ledger: each mistake scales the whole previous
+   * rate by `chosen / best` under the current belief. Thus already-excluded
+   * layouts lose the same proportion as layouts still in play. Tied-optimal
+   * cards leave the ledger unchanged; observations alone never change it.
    */
   private ledger: number | null = null;
 
@@ -526,7 +526,7 @@ export class Game {
     }
 
     this.history.push(this.capture());
-    const rateBefore = this.measuredRate ?? this.measureRate();
+    const rateBefore = this.measureRate();
     const decision = this.currentNodeState();
     const observed = this.observedDefenderCardInTrick();
     this.exposedPath.push({
@@ -538,11 +538,13 @@ export class Game {
 
     const { wins } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
     const bestWins = this.bestRate() * Math.max(this.consistent.length, 1);
-    // Mistake ledger: deduct `mass × (best − chosen)` over the belief in play.
+    // Scale both surviving and previously excluded contributions by the same
+    // relative loss in the current belief (e.g. 6/10 × (1/4)/(2/4) = 3/10).
     const scale = Math.max(this.consistent.length, 1);
-    const mass = this.line.massOf(this.consistent);
-    const gap = bestWins / scale - wins / scale;
-    this.ledger = Math.max(0, (this.ledger ?? this.problem.successRate) - mass * gap);
+    const best = bestWins / scale;
+    const chosen = wins / scale;
+    const factor = best <= 0 ? 1 : Math.max(0, Math.min(1, chosen / best));
+    this.ledger = (this.ledger ?? this.problem.successRate) * factor;
     // Even when no layout can still reach the target the deal is played out:
     // the verdict is only given once the suit is finished (or North runs out
     // of entries with a void South), never on a single intermediate card.
@@ -595,9 +597,8 @@ export class Game {
     this.advance();
     this.positionVersion += 1;
 
-    // The metric is measured asynchronously (worker): keep the last known value
-    // on screen (never flash 0%) and remember the rate this move started from,
-    // so `applyMeasuredRate` can judge the slip.
+    // Remember the ledger before this move so the next display sync can mark
+    // the first rate drop without treating defensive observations as a slip.
     this.pendingRateBase = rateBefore;
   }
 
@@ -734,11 +735,11 @@ export class Game {
     }
   }
 
-  /**
-   * Take the exposed-line rate computed elsewhere (the solver worker, or a
-   * direct `measureRate()` call) and record a deviation when it dropped.
-   */
-  applyMeasuredRate(rate: number): void {
+  /** Sync the display and the first-deviation marker from the ledger. */
+  applyMeasuredRate(_legacyRate?: number): void {
+    // Older callers may still supply the exposed-line rate. The ledger is the
+    // sole display source; mixing the two measures would corrupt deviation.
+    const rate = this.measureRate();
     if (
       this.pendingRateBase !== null &&
       this.deviation === null &&
@@ -865,15 +866,7 @@ export class Game {
     return [...this.consistent];
   }
 
-  /**
-   * Global rate of the exposed line over *every* layout, so the denominator
-   * never shrinks: on branches the observations ruled out, the exposed cards
-   * simply do not apply and play continues optimally. Because forcing a card
-   * only ever removes options, this value can only fall as more cards are
-   * committed — it starts at the problem rate and never rises above it.
-   *
-   * The UI runs this in the solver worker; `measuredRate` caches the answer.
-   */
+  /** Opening success rate, multiplied by each subsequent chosen/best ratio. */
   measureRate(): number {
     return this.ledger ?? this.problem.successRate;
   }

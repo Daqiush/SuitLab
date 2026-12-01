@@ -6,7 +6,7 @@ import { problemFromHands, type Problem } from '../src/core/problem';
 
 /**
  * HANDOFF §13.19: 当前最优 is a cumulative mistake-deduction ledger —
- * `Q ← Q − mass × (best − chosen)` on the belief in play. It must not fall just
+ * `Q ← Q × chosen / best` on the belief in play. It must not fall just
  * because layouts were excluded, and an optimal card must deduct nothing.
  */
 function freshGame(): { game: Game; problem: Problem } {
@@ -14,14 +14,6 @@ function freshGame(): { game: Game; problem: Problem } {
   const problem = problemFromHands(hand('AKT83'), hand('5'), Infinity, SOUTH, 4);
   if (!problem) throw new Error('no problem');
   return { game: new Game(problem), problem };
-}
-
-/** Best rate and the chosen card's rate, both from the same belief. */
-function bestAndChosen(game: Game, fromNorth: boolean, card: number) {
-  const best = game.bestRate();
-  const option = game.options().find((o) => o.fromNorth === fromNorth && o.card === card);
-  if (!option) throw new Error('card not offered');
-  return { best, chosen: option.winRate };
 }
 
 describe('失误扣减账本（AKT83 | 5，目标 4）', () => {
@@ -36,10 +28,36 @@ describe('失误扣减账本（AKT83 | 5，目标 4）', () => {
     expect(game.measureRate()).toBeCloseTo(start, 12);
   });
 
-  // NOTE: a "suboptimal card deducts mass × (best − chosen)" test belongs here,
-  // but it cannot be asserted until the solver's order-dependence is fixed: in a
-  // file that has already built other Games, bestRate()/options() come back with
-  // the wrong (≈14.21% instead of 28.10%/8.88%) rates. See HANDOFF §13.18.
+  it('次优牌使已排除部分与未排除部分同比例下降', () => {
+    const { game, problem } = freshGame();
+    game.play(false, 3); // ♠5; defence observation removes some layouts
+    if (game.awaitingClear) game.clearTrick();
+    expect(game.consistent.length).toBeLessThan(problem.layouts.length);
+    const before = game.measureRate();
+    const best = game.bestRate();
+    const bad = game.options().find((option) => option.winRate > 0 && option.winRate < best - 1e-9);
+    expect(bad).toBeDefined();
+    const chosen = bad!.winRate;
+    expect(chosen).toBeGreaterThan(0);
+    expect(chosen).toBeLessThan(best);
+    game.play(bad!.fromNorth, bad!.card);
+    expect(game.measureRate()).toBeCloseTo(before * chosen / best, 10);
+  });
+
+  it('旧路线测量不能覆盖新账本或误判红线', () => {
+    const { game, problem } = freshGame();
+    game.applyMeasuredRate(problem.successRate);
+    game.play(false, 3);
+    if (game.awaitingClear) game.clearTrick();
+    const best = game.bestRate();
+    const bad = game.options().find((option) => option.winRate > 0 && option.winRate < best - 1e-9);
+    expect(bad).toBeDefined();
+    game.play(bad!.fromNorth, bad!.card);
+    const ledger = game.measureRate();
+    game.applyMeasuredRate(problem.successRate); // a stale legacy worker reply
+    expect(game.measuredRate).toBeCloseTo(ledger, 10);
+    expect(game.deviation?.rate).toBeCloseTo(ledger, 10);
+  });
 
   it('账本不低于 0', () => {
     const { game } = freshGame();
