@@ -51,6 +51,8 @@ export interface ExtractInput {
    * mistake. `-1` marks a layout that is not in that branch at all.
    */
   returnFrontiers?: boolean;
+  /** At a defensive root, keep each (observed card, layout) trick-count profile. */
+  conditionalFrontier?: boolean;
 }
 
 interface Action {
@@ -65,8 +67,10 @@ type Witness =
   | { kind: 'branches'; children: Witness[] };
 
 interface Entry {
-  outcomes: Int8Array; // per layout: 1 reach, 0 miss, -1 inactive
+  outcomes: Int8Array; // per layout: target result, or trick count in conditional mode; -1 inactive
   witness: Witness;
+  /** Root defensive node only: card-major (card, layout) trick counts. */
+  profile?: Int8Array;
 }
 
 export interface ExtractResult {
@@ -79,6 +83,8 @@ export interface ExtractResult {
   routeSize: number;
   /** Coarse-state → its complete value frontier (only when `returnFrontiers`). */
   frontiers?: Map<string, Int8Array[]>;
+  /** Only with `conditionalFrontier`: card-major values, -1 when card is illegal in a layout. */
+  conditionalProfiles?: { cards: (Card | null)[]; outcomes: Int8Array; plan: Plan }[];
 }
 
 interface Node {
@@ -183,12 +189,13 @@ function expand(witness: Witness): Map<string, Action> {
   return out;
 }
 
-/** Per-layout dominance; one witness per outcome vector is enough to score the root. */
-function prune(entries: Entry[]): Entry[] {
+/** Per-layout or root (card, layout) dominance. */
+function prune(entries: Entry[], useProfile = false): Entry[] {
   const kept: Entry[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    const signature = entry.outcomes.join(',');
+    const vector = useProfile ? entry.profile! : entry.outcomes;
+    const signature = vector.join(',');
     if (seen.has(signature)) continue;
     seen.add(signature);
 
@@ -196,9 +203,10 @@ function prune(entries: Entry[]): Entry[] {
       if (other === entry) return false;
       let everywhere = true;
       let strict = false;
-      for (let i = 0; i < entry.outcomes.length; i++) {
-        const mine = entry.outcomes[i];
-        const theirs = other.outcomes[i];
+      const otherVector = useProfile ? other.profile! : other.outcomes;
+      for (let i = 0; i < vector.length; i++) {
+        const mine = vector[i];
+        const theirs = otherVector[i];
         if (mine < 0 || theirs < 0) continue;
         if (theirs < mine) {
           everywhere = false;
@@ -232,13 +240,24 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 }
 
 export function extractPlan(input: ExtractInput): ExtractResult {
+  if (input.conditionalFrontier && input.coarseMemo) {
+    throw new Error('conditional profiles require the fine public-history key');
+  }
+  if (input.conditionalFrontier &&
+      isDeclarer(seatAt(input.start.leader, input.start.trick.length))) {
+    throw new Error('conditional profiles require a defensive root');
+  }
   const n = input.layouts.length;
   const memo = new Map<string, Entry[]>();
   let routeTables = 0;
+  let startNode: Node;
+  let rootCards: (Card | null)[] = [];
 
-  const terminal = (node: Node, win: 0 | 1): Entry[] => {
+  const terminal = (node: Node, finalTricks: number): Entry[] => {
     const outcomes = new Int8Array(n).fill(-1);
-    for (const i of aliveLayouts(node)) outcomes[i] = win;
+    for (const i of aliveLayouts(node)) {
+      outcomes[i] = input.conditionalFrontier ? finalTricks : Number(finalTricks >= input.target);
+    }
     return [{ outcomes, witness: LEAF }];
   };
 
@@ -249,7 +268,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       const alive = node.hands.find((h) => h !== null)!;
       const lead = nextLead(resolved.winner, alive[NORTH], alive[SOUTH], node.entries);
       const tricks = [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
-      if (lead.stuck) return terminal(node, tricksNS >= input.target ? 1 : 0);
+      if (lead.stuck) return terminal(node, tricksNS);
       return solve({ ...node, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks });
     }
 
@@ -257,7 +276,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     // Only settle once the trick is over: with cards still to come in this
     // trick, a side that has run out has not finished playing it yet.
     if (!alive || (node.trick.length === 0 && alive[NORTH] === 0 && alive[SOUTH] === 0)) {
-      return terminal(node, node.tricksNS >= input.target ? 1 : 0);
+      return terminal(node, node.tricksNS);
     }
 
     const key = input.coarseMemo ? stateKey(node) : viewKey(node);
@@ -303,6 +322,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
         result = prune(all);
       }
     } else {
+      const rootProfile = input.conditionalFrontier === true && node === startNode;
       // A void seat must still be given the null follow: without it, layouts
       // where that defender has run out simply vanish from the search.
       const cards = new Set<Card>();
@@ -314,9 +334,11 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       }
       const options: (Card | null)[] = [...cards];
       if (anyVoid) options.push(null);
+      if (rootProfile) rootCards = [...options];
 
       const perCard = options.map((card) => solve(play(node, seat, card)));
-      let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), witness: LEAF }];
+      let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), witness: LEAF,
+        profile: rootProfile ? new Int8Array(0) : undefined }];
       for (const childEntries of perCard) {
         const next: Entry[] = [];
         for (const base of combined) {
@@ -341,10 +363,13 @@ export function extractPlan(input: ExtractInput): ExtractResult {
             next.push({
               outcomes,
               witness: branches([...baseChildren, ce.witness]),
+              profile: rootProfile
+                ? Int8Array.from([...(base.profile ?? []), ...ce.outcomes])
+                : undefined,
             });
           }
         }
-        combined = prune(next);
+        combined = prune(next, rootProfile);
         if (combined.length === 0) break;
       }
       result = combined;
@@ -354,7 +379,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     return result;
   };
 
-  const startNode: Node = {
+  startNode = {
     hands: input.layouts.map((l) => [...l.hands]),
     leader: input.start.leader,
     trick: [...input.start.trick],
@@ -369,7 +394,11 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   let bestScore = -Infinity;
   for (const entry of frontier) {
     let score = 0;
-    for (let i = 0; i < n; i++) if (entry.outcomes[i] === 1) score += input.layouts[i].weight;
+    for (let i = 0; i < n; i++) {
+      if (entry.outcomes[i] >= (input.conditionalFrontier ? input.target : 1)) {
+        score += input.layouts[i].weight;
+      }
+    }
     if (score > bestScore) {
       bestScore = score;
       best = entry;
@@ -377,12 +406,12 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   }
 
   const route = expand(best.witness);
-  const plan: Plan = {
+  const planFromRoute = (actions: Map<string, Action>): Plan => ({
     lead(view) {
       if (input.coarseMemo) {
         throw new Error('coarse search route is not playable; use extractOptimalPlan');
       }
-      const action = route.get(keyOfView(view));
+      const action = actions.get(keyOfView(view));
       if (!action) throw new Error(`extractor route lacks a lead decision for ${keyOfView(view)}`);
       return { fromNorth: action.fromNorth, card: action.card };
     },
@@ -390,11 +419,12 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       if (input.coarseMemo) {
         throw new Error('coarse search route is not playable; use extractOptimalPlan');
       }
-      const action = route.get(keyOfView(view));
+      const action = actions.get(keyOfView(view));
       if (!action) throw new Error(`extractor route lacks a follow decision for ${keyOfView(view)}`);
       return action.card;
     },
-  };
+  });
+  const plan = planFromRoute(route);
 
   let frontiers: Map<string, Int8Array[]> | undefined;
   if (input.returnFrontiers) {
@@ -407,11 +437,18 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   return {
     plan,
     score: bestScore,
-    reached: Array.from(best.outcomes, (o) => o === 1),
+    reached: Array.from(best.outcomes, (o) => o >= (input.conditionalFrontier ? input.target : 1)),
     frontierSize: frontier.length,
     memoSize: memo.size,
     routeTables,
     routeSize: route.size,
     frontiers,
+    conditionalProfiles: input.conditionalFrontier
+      ? frontier.map((entry) => ({
+          cards: [...rootCards],
+          outcomes: Int8Array.from(entry.profile!),
+          plan: planFromRoute(expand(entry.witness)),
+        }))
+      : undefined,
   };
 }
