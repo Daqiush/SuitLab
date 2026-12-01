@@ -184,4 +184,18 @@ describe('SolverClient', () => {
 
     await expect(route).resolves.toEqual(answer);
   });
+
+  it('delivers pre-play rational choices without changing their layout order', async () => {
+    const { client, workers } = setup();
+    const support = client.rationalSupport({
+      solverId: 1, possible: [7, 3], north: 1, south: 2,
+      westPlayed: 0, eastPlayed: 0, leader: SOUTH, trick: [1],
+      tricksNS: 0, entries: Infinity, played: [1], tricks: [],
+    });
+    expect(workers[0].posted[0].type).toBe('rational-support');
+    const requestId = workers[0].posted[0].requestId;
+    workers[0].reply({ type: 'rational-support', requestId,
+      allowed: [[9, 10], [4]], complete: true });
+    await expect(support).resolves.toEqual({ allowed: [[9, 10], [4]], complete: true });
+  });
 });

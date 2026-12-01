@@ -48,16 +48,14 @@ export function observeWithRouteFrontier(
  * against every retained route and fewer against at least one. The caller
  * supplies the same layout order used by the extractor before the card shows.
  */
-export function observeWithConditionalFrontier(
-  history: RationalHistory,
-  observed: DefensiveAction,
-  publicKey: string,
+export function conditionalDefenceChoices(
+  layouts: readonly number[],
   seat: Seat,
   positions: ReadonlyMap<number, RationalPosition>,
   layoutOrder: readonly number[],
   profiles: NonNullable<ExtractResult['conditionalProfiles']>,
   complete: boolean,
-): RationalHistory {
+): Map<number, readonly DefensiveAction[]> {
   if (seat === NORTH || seat === SOUTH) throw new Error('rational defence requires East or West');
   const layoutIndex = new Map(layoutOrder.map((layout, index) => [layout, index]));
   if (layoutIndex.size !== layoutOrder.length) throw new Error('duplicate layout in conditional frontier');
@@ -71,7 +69,7 @@ export function observeWithConditionalFrontier(
   }
 
   const allowed = new Map<number, readonly DefensiveAction[]>();
-  for (const layout of history.layouts) {
+  for (const layout of layouts) {
     const position = positions.get(layout);
     const index = layoutIndex.get(layout);
     if (!position || index === undefined) {
@@ -98,5 +96,23 @@ export function observeWithConditionalFrontier(
     }
     allowed.set(layout, nonDominated(vectors));
   }
-  return history.observe(observed, allowed, publicKey);
+  return allowed;
+}
+
+/** Freeze the choices computed from this pre-play decision, then observe. */
+export function observeWithConditionalFrontier(
+  history: RationalHistory,
+  observed: DefensiveAction,
+  publicKey: string,
+  seat: Seat,
+  positions: ReadonlyMap<number, RationalPosition>,
+  layoutOrder: readonly number[],
+  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  complete: boolean,
+): RationalHistory {
+  return history.observe(
+    observed,
+    conditionalDefenceChoices(history.layouts, seat, positions, layoutOrder, profiles, complete),
+    publicKey,
+  );
 }

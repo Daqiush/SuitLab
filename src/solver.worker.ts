@@ -15,6 +15,8 @@
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
+import { extractPlan } from './core/plan-extract';
+import { conditionalDefenceChoices } from './core/rational-support';
 import { EAST, NORTH, SOUTH, WEST, type Seat } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
@@ -24,6 +26,7 @@ import type {
   ManualSolveInput,
   MeasureLineInput,
   OptimalRouteInput,
+  RationalSupportInput,
   ProblemPayload,
   SolverRequest,
   SolverResponse,
@@ -81,6 +84,7 @@ export interface SolverRegistry {
     bestRate: number;
     playedRate: number;
   };
+  rationalSupport(input: RationalSupportInput): { allowed: (Card | null)[][]; complete: boolean };
 }
 
 export function createSolverRegistry(): SolverRegistry {
@@ -193,6 +197,30 @@ export function createSolverRegistry(): SolverRegistry {
         playedRate: forcedReached ? forcedScore : result.score,
       };
     },
+    rationalSupport(input) {
+      const entry = solvers.get(input.solverId);
+      if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
+      const seat = ((input.leader + input.trick.length) % 4) as Seat;
+      if (seat !== WEST && seat !== EAST) throw new Error('rational support requires a defensive turn');
+      if (input.possible.length === 0) return { allowed: [], complete: true };
+      const weights = layoutWeights(entry.payload.north, entry.payload.south, entry.payload.layouts);
+      const layouts = input.possible.map((index) => {
+        const layout = entry.payload.layouts[index];
+        if (!layout) throw new Error(`unknown layout: ${index}`);
+        return { hands: [input.south, layout[WEST] & ~input.westPlayed,
+          input.north, layout[EAST] & ~input.eastPlayed], weight: weights[index] };
+      });
+      const start = { leader: input.leader, trick: input.trick, tricksNS: input.tricksNS,
+        entries: input.entries, played: input.played, tricks: input.tricks };
+      const result = extractPlan({ layouts, start, target: entry.payload.target,
+        conditionalFrontier: true });
+      const positions = new Map(input.possible.map((index, slot) => [index, {
+        hands: layouts[slot].hands, ...start, target: entry.payload.target,
+      }]));
+      const choices = conditionalDefenceChoices(input.possible, seat, positions,
+        input.possible, result.conditionalProfiles ?? [], true);
+      return { allowed: input.possible.map((index) => [...choices.get(index)!]), complete: true };
+    },
     measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
       // Denominator is every layout; ruled-out branches just keep playing
@@ -265,6 +293,12 @@ export function handleSolverRequest(
           type: 'optimal-route',
           requestId: request.requestId,
           ...registry.optimalRoute(request.input),
+        };
+      case 'rational-support':
+        return {
+          type: 'rational-support',
+          requestId: request.requestId,
+          ...registry.rationalSupport(request.input),
         };
       case 'defender-classes':
         return {

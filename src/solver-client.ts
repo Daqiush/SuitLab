@@ -12,6 +12,7 @@ import {
   type ManualSolveInput,
   type MeasureLineInput,
   type OptimalRouteInput,
+  type RationalSupportInput,
   type ProblemPayload,
   type SolverRequest,
   type SolverResponse,
@@ -48,7 +49,7 @@ export class SolverCancelledError extends Error {
 }
 
 interface Pending {
-  kind: 'manual' | 'random' | 'measure' | 'classes' | 'route';
+  kind: 'manual' | 'random' | 'measure' | 'classes' | 'route' | 'rational';
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: unknown;
@@ -166,6 +167,23 @@ export class SolverClient {
     });
   }
 
+  /** Calculate the pre-play rational choices away from the UI thread. */
+  rationalSupport(input: RationalSupportInput): Promise<{
+    allowed: (Card | null)[][];
+    complete: boolean;
+  }> {
+    return new Promise((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      this.pending.set(requestId, {
+        kind: 'rational',
+        resolve: (value) => resolve(value as { allowed: (Card | null)[][]; complete: boolean }),
+        reject,
+        timer: null,
+      });
+      this.ensureWorker().postMessage({ type: 'rational-support', requestId, input });
+    });
+  }
+
   /**
    * Ask for the deal's defender equivalence classes. Computed lazily in the
    * worker (seconds), so the deal itself never waits for them.
@@ -244,6 +262,9 @@ export class SolverClient {
           bestRate: response.bestRate,
           playedRate: response.playedRate,
         });
+        return;
+      case 'rational-support':
+        entry.resolve({ allowed: response.allowed, complete: response.complete });
         return;
       case 'defender-classes':
         entry.resolve(response.classes);

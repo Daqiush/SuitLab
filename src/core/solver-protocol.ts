@@ -75,11 +75,16 @@ export interface OptimalRouteInput {
   playedCard?: { fromNorth: boolean; card: Card };
 }
 
+/** The defensive decision before its card is revealed; `possible` is the
+ * history-supported layout order and the reply follows that exact order. */
+export type RationalSupportInput = Omit<OptimalRouteInput, 'playedCard'>;
+
 export type SolverRequest =
   | { type: 'solve-manual'; requestId: number; input: ManualSolveInput }
   | { type: 'generate-random'; requestId: number; seed: number }
   | { type: 'measure-line'; requestId: number; input: MeasureLineInput }
   | { type: 'optimal-route'; requestId: number; input: OptimalRouteInput }
+  | { type: 'rational-support'; requestId: number; input: RationalSupportInput }
   | { type: 'defender-classes'; requestId: number; solverId: number }
   | { type: 'game-view'; requestId: number; solverId: number }
   | { type: 'game-command'; requestId: number; solverId: number; command: GameCommand }
@@ -99,6 +104,8 @@ export type SolverResponse =
       /** Weighted success of the best route, and of the route the player chose. */
       bestRate: number;
       playedRate: number }
+  | { type: 'rational-support'; requestId: number; allowed: (Card | null)[][];
+      complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }
@@ -112,6 +119,7 @@ export function isTerminalSolverResponse(value: unknown): value is SolverRespons
     type === 'completed' ||
     type === 'line-rate' ||
     type === 'optimal-route' ||
+    type === 'rational-support' ||
     type === 'defender-classes' ||
     type === 'game-view' ||
     type === 'timed-out' ||
