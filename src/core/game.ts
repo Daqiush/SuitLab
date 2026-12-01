@@ -8,10 +8,9 @@
  * a suboptimal card is immediately refuted by a layout in which it cannot
  * reach the target.
  *
- * East/West defend by choosing the action that minimises North/South's
- * survival rate (and, once refuted, by double-dummy defence in the refuting
- * layout). This is the "probability over all possible divisions" model
- * requested for the demo.
+ * The default legacy mode selects East/West cards synchronously. The opt-in
+ * dynamic mode pauses before each defender action so a worker can supply the
+ * rational choices frozen at that public decision.
  */
 
 import { Card, cardsOf, countOf } from './cards';
@@ -28,6 +27,8 @@ import {
 import { Problem } from './problem';
 import { LineSolver, LineState, layoutWeights, type ForcedStep } from './line';
 import { mulberry32 } from './rng';
+import { RationalHistory, type DefensiveAction } from './rational-history';
+import { fineRouteKey } from './plan-recover';
 
 export type GameStatus = 'playing' | 'success' | 'failed' | 'halted';
 
@@ -77,6 +78,7 @@ interface MoveContext {
 
 /** Everything needed to put the deal back to the start of a trick. */
 interface GameSnapshot {
+  rationalHistory: RationalHistory;
   north: number;
   south: number;
   eastPlayed: number;
@@ -117,10 +119,11 @@ export class Game {
   tricksPlayed = 0;
   northEntries: number;
   /**
-   * Scripted belief: narrowed by cooperation and by the refutation pinned after
-   * a suboptimal card. It drives how the deal is played out, never a statistic.
+   * Legacy scripted belief, or historical rational support in dynamic mode.
+   * It drives the actual defensive cards, never the already-booked rate.
    */
   possible: number[];
+  private rationalHistory: RationalHistory;
   /**
    * Belief narrowed *only* by the cards actually played (what a follow proves
    * impossible). 当前最优 and 可能分布 are computed over this set, so neither
@@ -130,7 +133,7 @@ export class Game {
   status: GameStatus = 'playing';
   message = '';
 
-  /** Layout pinned by the engine after a suboptimal North/South card. */
+  /** Layout pinned by the legacy engine after a suboptimal declarer card. */
   refutation: number | null = null;
 
   /** First suboptimal card played: its rate versus the best rate. */
@@ -207,6 +210,7 @@ export class Game {
     this.northEntries = problem.northEntries;
     this.leader = problem.openingLeader;
     this.possible = problem.layouts.map((_, i) => i);
+    this.rationalHistory = new RationalHistory(this.possible);
     this.beliefVersion += 1;
     this.consistent = problem.layouts.map((_, i) => i);
   }
@@ -224,6 +228,7 @@ export class Game {
     this.tricksPlayed = 0;
     this.northEntries = this.problem.northEntries;
     this.possible = this.problem.layouts.map((_, i) => i);
+    this.rationalHistory = new RationalHistory(this.possible);
     this.beliefVersion += 1;
     this.consistent = this.problem.layouts.map((_, i) => i);
     this.status = 'playing';
@@ -255,6 +260,7 @@ export class Game {
 
   private capture(): GameSnapshot {
     return {
+      rationalHistory: this.rationalHistory,
       north: this.north,
       south: this.south,
       eastPlayed: this.eastPlayed,
@@ -282,6 +288,7 @@ export class Game {
   }
 
   private restore(snapshot: GameSnapshot): void {
+    this.rationalHistory = snapshot.rationalHistory;
     this.north = snapshot.north;
     this.south = snapshot.south;
     this.eastPlayed = snapshot.eastPlayed;
@@ -483,7 +490,11 @@ export class Game {
    */
   bestRate(): number {
     if (!this.northSouthToPlay) return 0;
-    return this.line.probabilityFor(this.consistent, this.currentNodeState());
+    return this.line.probabilityFor(this.currentBelief(), this.currentNodeState());
+  }
+
+  private currentBelief(): readonly number[] {
+    return this.dynamicDefence ? this.rationalHistory.layouts : this.consistent;
   }
 
   /** The state of the decision now on the table. */
@@ -512,6 +523,8 @@ export class Game {
    * runs first otherwise, and its deletions can never be recovered later.
    */
   routeAuthoritative = false;
+  /** Pause at defence nodes until a pre-play rational support answer arrives. */
+  dynamicDefence = false;
 
   play(fromNorth: boolean, card: Card): void {
     if (this.status !== 'playing' || this.awaitingClear) return;    const seat = this.currentSeat;
@@ -537,10 +550,11 @@ export class Game {
     });
 
     const { wins } = this.evaluateNsMove(fromNorth, entryLead, freeLeadFromSouth, card);
-    const bestWins = this.bestRate() * Math.max(this.consistent.length, 1);
+    const belief = this.currentBelief();
+    const bestWins = this.bestRate() * Math.max(belief.length, 1);
     // Scale both surviving and previously excluded contributions by the same
     // relative loss in the current belief (e.g. 6/10 × (1/4)/(2/4) = 3/10).
-    const scale = Math.max(this.consistent.length, 1);
+    const scale = Math.max(belief.length, 1);
     const best = bestWins / scale;
     const chosen = wins / scale;
     const factor = best <= 0 ? 1 : Math.max(0, Math.min(1, chosen / best));
@@ -560,9 +574,11 @@ export class Game {
       entries: ctx.entries,
       tricksNS: this.tricksNS,
     };
-    const winning = this.line.successSet(this.possible, afterState);
+    const winning = this.routeAuthoritative || this.dynamicDefence
+      ? []
+      : this.line.successSet(this.possible, afterState);
 
-    if (wins < bestWins - 1e-9 && !this.routeAuthoritative) {
+    if (wins < bestWins - 1e-9 && !this.routeAuthoritative && !this.dynamicDefence) {
       // Record the slip and play on: the deal is pinned to a layout that this
       // line cannot win, and the verdict is given after the last trick. The
       // rates themselves come from the exposed-line metric after the move.
@@ -579,7 +595,7 @@ export class Game {
           this.losingLayoutFor(fromNorth, entryLead, freeLeadFromSouth, card, this.consistent);
         if (fallback != null) this.refutation = fallback;
       }
-    } else if (!this.routeAuthoritative) {
+    } else if (!this.routeAuthoritative && !this.dynamicDefence) {
       // Cooperate: only the layouts this line actually wins stay possible.
       this.possible = winning.length > 0 ? winning : this.possible;
     }
@@ -631,6 +647,9 @@ export class Game {
   }): boolean {
     if (answer.instanceId !== this.instanceId) return false;
     if (answer.version !== this.positionVersion) return false;
+    // In the dynamic mode a declarer choice never pins or narrows the hidden
+    // layout. Only an observed defensive card may reduce historical support.
+    if (this.dynamicDefence) return true;
 
     // The route the player actually committed to (equal to the best one when the
     // cards match, or when a different card is still tied-optimal).
@@ -697,7 +716,7 @@ export class Game {
     return {
       instanceId: this.instanceId,
       version: this.positionVersion,
-      possible: this.consistentLayouts(),
+      possible: [...this.currentBelief()],
       north: this.north,
       south: this.south,
       westPlayed: this.westPlayed,
@@ -712,6 +731,70 @@ export class Game {
       ].filter((card): card is Card => card !== null),
       tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
     };
+  }
+
+  /** The same public state, with the historically rational support as belief. */
+  rationalInput(): ReturnType<Game['routeInput']> {
+    if (this.status !== 'playing' || this.awaitingClear ||
+        (this.currentSeat !== WEST && this.currentSeat !== EAST)) {
+      throw new Error('not at a defensive decision');
+    }
+    return { ...this.routeInput(), possible: [...this.rationalHistory.layouts] };
+  }
+
+  rationalLayouts(): number[] {
+    return [...this.rationalHistory.layouts];
+  }
+
+  rationalEvents(): RationalHistory['events'] {
+    return [...this.rationalHistory.events];
+  }
+
+  /** Apply one defensive observation using choices frozen before that card. */
+  applyDefensiveObservation(answer: {
+    instanceId: number;
+    version: number;
+    indices: number[];
+    allowed: DefensiveAction[][];
+    complete: boolean;
+    card: DefensiveAction;
+  }): boolean {
+    if (!this.dynamicDefence || this.status !== 'playing' || this.awaitingClear) return false;
+    if (answer.instanceId !== this.instanceId || answer.version !== this.positionVersion) return false;
+    const seat = this.currentSeat;
+    if (seat !== WEST && seat !== EAST) return false;
+    const layouts = this.rationalHistory.layouts;
+    if (answer.indices.length !== layouts.length ||
+        answer.indices.some((index, slot) => index !== layouts[slot]) ||
+        answer.allowed.length !== layouts.length) {
+      throw new Error('rational answer does not match historical support');
+    }
+    const allowed = new Map<number, readonly DefensiveAction[]>();
+    for (let slot = 0; slot < layouts.length; slot++) {
+      const index = layouts[slot];
+      const legal = cardsOf(this.defenderRemaining(index, seat));
+      const valid: DefensiveAction[] = legal.length === 0 ? [null] : legal;
+      const choices = answer.complete ? answer.allowed[slot] : valid;
+      if (choices.length === 0 || choices.some((card) => !valid.includes(card))) {
+        throw new Error(`invalid rational choices for layout ${index}`);
+      }
+      allowed.set(index, choices);
+    }
+    const input = this.rationalInput();
+    const beforeKey = fineRouteKey(input);
+    const after = this.rationalHistory.observe(answer.card, allowed, beforeKey);
+    this.rationalHistory = after;
+    if (after.layouts.length === 0) {
+      this.positionVersion += 1;
+      this.haltIfNoContinuation([], []);
+      return true;
+    }
+    this.possible = [...after.layouts];
+    this.beliefVersion += 1;
+    this.applyDefenceAction({ seat, card: answer.card });
+    this.positionVersion += 1;
+    this.advance();
+    return true;
   }
 
   /**
@@ -814,6 +897,8 @@ export class Game {
         continue;
       }
 
+      if (this.dynamicDefence) break;
+
       if (this.possible.length === 0) {
         this.status = 'failed';
         this.message = '没有与已出牌一致的分布，对局中止。';
@@ -872,8 +957,8 @@ export class Game {
   }
 
   view(): GameView {
-    // The metric depends only on the exposed path and the surviving layouts, so
-    // it stays valid while a finished trick waits to be collected.
+    // The ledger stays fixed during observations and while a completed trick
+    // waits on the table.
     const bestWinRate = this.measureRate();
     return {
       north: this.north,
@@ -886,7 +971,7 @@ export class Game {
       tricksPlayed: this.tricksPlayed,
       target: this.problem.target,
       northEntries: this.northEntries,
-      possibleLayouts: this.consistent.length,
+      possibleLayouts: this.currentBelief().length,
       status: this.status,
       message: this.message,
       bestWinRate,
@@ -950,7 +1035,8 @@ export class Game {
     card: Card,
   ): { wins: number; total: number } {
     const ctx = this.contextFor(fromNorth, entryLead, freeLeadFromSouth, card);
-    const probability = this.line.probabilityFor(this.consistent, {
+    const belief = this.currentBelief();
+    const probability = this.line.probabilityFor(belief, {
       south: ctx.south,
       north: ctx.north,
       westPlayed: this.westPlayed,
@@ -962,7 +1048,7 @@ export class Game {
     });
     // `wins` / `total` keep the old shape: wins is the weighted success
     // count scaled to the belief size, so rates stay comparable.
-    const total = Math.max(this.consistent.length, 1);
+    const total = Math.max(belief.length, 1);
     return { wins: probability * total, total };
   }
 

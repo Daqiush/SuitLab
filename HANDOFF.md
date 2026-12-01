@@ -1628,3 +1628,11 @@ bestRate = 0 时没有可扣的相对机会，Q 不变；并列最优比值为 1
 新增 `rational-support` 请求：输入为防守牌亮出**之前**的公开局面及按顺序排列的历史支持布局；Worker 从每副布局扣除已亮防守牌，调用 `extractPlan({conditionalFrontier:true})` 取得完整 `(D,c)` 结果表，再用 `conditionalDefenceChoices()` 计算每副布局的非支配防守牌。回应 `allowed[i]` 严格对应输入 `possible[i]`，另带 `complete`。`SolverClient` 和 `ProblemSession` 已可异步请求；`tests/rational-support-worker.test.ts` 用 §13.86 的真实三布局牌例验证返回 `[[J,Q],[6],[6]]`，客户端传输测试验证顺序不变。相关 25 项聚焦测试与构建通过。
 
 **尚未接入游戏**：`Game.play()` 目前同步推进并自动选防守牌，界面没有机会在牌亮出前等待 Worker、冻结允许牌。因此下一片必须先让对局在防守节点暂停，收到与 `(Game 实例, version)` 对应的答案后，再在允许牌与非空历史支持集内选牌和记录观测。`applyRouteAnswer()` 提前钉 `refutation` 的旧机制仍在；在动态防守和目标续打策略完成前，不能把 Worker 请求的存在说成实战理性集合已接通。需要实测较大布局上的条件前沿耗时与内存，避免同步搜索卡界面。
+
+### 13.88 `Game` 的防守前暂停和理性历史状态（2026-12-01）
+
+新增**默认关闭**的 `Game.dynamicDefence` 模式。启用后 `Game.play()` 在防守轮次暂停，不自行选牌；`rationalInput()` 导出当前防守前公开状态及历史理性布局，供 §13.87 的 Worker 请求。`applyDefensiveObservation()` 校验 Game 实例、局面版本、布局顺序和每副布局允许牌的合法性，然后用 `RationalHistory.observe()` 冻结出牌前依据、按实出防守牌缩小 `H`，再推进牌局到下一决策。Worker 若标记依据不完整，则此处保守采用全部合法防守牌。回退与重开恢复/重置 `H`；过期答案不能改桌面。
+
+启用动态模式时，`applyRouteAnswer()` 不再按固定路线差集提前钉布局或协作删布局；`Game.play()` 也跳过旧的 `successSet` 钉牌路径。当前最优及账本的 `chosen/best` 比值改用 `H` 作为当前信念；防守观测本身不扣账本，已被理性排除的布局按之前账本整体同比例折减。`tests/game-rational-decision.test.ts` 验证合法但理性排除的布局、冻结记录、版本门禁、回退、路线不提前钉布局和观测不改账本。旧模式的 13 项回归及构建通过。
+
+**边界**：界面尚未启用该模式。`Game` 现只提供“暂停、接受并冻结允许牌、推进”的机制，**尚无**在这些允许牌中动态选择能打宕的牌、请求 Worker 并恢复交互的主流程；也未验证大信念下完整条件前沿的实际成本。下一片先解决防守选择与异步编排，再让界面启用，不能直接把此开关设为真（否则牌局停在防守轮次）。
