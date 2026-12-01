@@ -80,4 +80,19 @@ describe('a defensive decision with frozen rational support', () => {
     expect(game.rationalLayouts()).toEqual(indices);
     expect(game.consistentLayouts()).toEqual(indices);
   });
+
+  it('keeps every legal card when the route basis is incomplete', () => {
+    const game = deal();
+    game.play(false, 11);
+    const input = game.rationalInput();
+    const holdingFive = input.possible.find((index) =>
+      (game.problem.layouts[index][WEST] & (1 << 3)) !== 0);
+    if (holdingFive === undefined) throw new Error('missing West 5 layout');
+    expect(game.applyDefensiveObservation({
+      instanceId: input.instanceId, version: input.version, indices: input.possible,
+      allowed: input.possible.map(() => []), complete: false, card: 3,
+    })).toBe(true);
+    expect(game.rationalLayouts()).toContain(holdingFive);
+    expect(game.rationalEvents()[0].allowed.get(holdingFive)).toContain(3);
+  });
 });
