@@ -810,6 +810,7 @@ export class Game {
     indices: number[];
     allowed: DefensiveAction[][];
     recommended: DefensiveAction[];
+    declarerSuccessRate: number;
     complete: boolean;
   }): boolean {
     if (answer.instanceId !== this.instanceId || answer.version !== this.positionVersion) return false;
@@ -820,14 +821,25 @@ export class Game {
       throw new Error('rational answer does not match historical support');
     }
     if ((answer.complete && answer.recommended.length === 0) ||
+        !Number.isFinite(answer.declarerSuccessRate) ||
+        answer.declarerSuccessRate < 0 || answer.declarerSuccessRate > 1 ||
         answer.recommended.some((card) =>
       !answer.allowed.some((options) => options.includes(card)))) {
       throw new Error('worker recommended no historically supported defensive card');
     }
+    const aim = this.defenceAim;
     const card = answer.recommended.length > 0
       ? this.pickTie(answer.recommended)
       : this.choiceForDefence().card;
-    return this.applyDefensiveObservation({ ...answer, card });
+    const applied = this.applyDefensiveObservation({ ...answer, card });
+    if (applied && answer.complete && this.status === 'playing' &&
+        aim === 'cooperate' && answer.declarerSuccessRate <= 1e-12) {
+      // Even the best declarer continuation cannot reach the target on this
+      // non-empty historical support. A betrayal rate of one is not symmetric:
+      // the player may still make a later mistake, so it proves no such warning.
+      this.haltIfNoContinuation(this.rationalHistory.layouts, []);
+    }
+    return applied;
   }
 
   /**

@@ -106,7 +106,8 @@ describe('a defensive decision with frozen rational support', () => {
     });
     expect(game.applySuggestedDefence({
       instanceId: input.instanceId, version: input.version,
-      indices: input.possible, allowed, recommended: [3], complete: true,
+      indices: input.possible, allowed, recommended: [3],
+      declarerSuccessRate: 0.5, complete: true,
     })).toBe(true);
     expect(game.trick[1]).toBe(3);
     expect(game.rationalEvents()[0].observed).toBe(3);
@@ -119,10 +120,34 @@ describe('a defensive decision with frozen rational support', () => {
     expect(game.applySuggestedDefence({
       instanceId: input.instanceId, version: input.version,
       indices: input.possible, allowed: input.possible.map(() => []),
-      recommended: [], complete: false,
+      recommended: [], declarerSuccessRate: 0, complete: false,
     })).toBe(true);
     expect(game.rationalEvents()).toHaveLength(1);
     expect(game.rationalLayouts().length).toBeGreaterThan(0);
     expect(game.trick).toHaveLength(2);
+    expect(game.status).toBe('playing');
+  });
+
+  it('warns only when a complete frontier rules out the intended result', () => {
+    const game = deal();
+    const best = game.bestRate();
+    const choice = game.options().find((option) => Math.abs(option.winRate - best) < 1e-9);
+    if (!choice) throw new Error('expected an optimal opening card');
+    game.play(choice.fromNorth, choice.card);
+    expect(game.defenceAim).toBe('cooperate');
+    const input = game.rationalInput();
+    const allowed = input.possible.map((index) => {
+      const legal = cardsOf(game.problem.layouts[index][game.currentSeat]);
+      return legal.length === 0 ? [null] : legal;
+    });
+    const card = allowed[0][0];
+    expect(game.applySuggestedDefence({
+      instanceId: input.instanceId, version: input.version,
+      indices: input.possible, allowed, recommended: [card],
+      declarerSuccessRate: 0, complete: true,
+    })).toBe(true);
+    expect(game.rationalLayouts().length).toBeGreaterThan(0);
+    expect(game.status).toBe('halted');
+    expect(game.message).toBe('分布无法继续题意。');
   });
 });
