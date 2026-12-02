@@ -14,7 +14,7 @@ function deal(): Problem {
 }
 
 describe('next defensive branch', () => {
-  it('changes the earliest available tie first, then visits all combinations once', () => {
+  it('randomly selects discovered branches, then visits all combinations once', () => {
     const game = new Game(deal());
     const encountered: number[][] = [[0, 0]];
     game.branchPlan = [0, 0];
@@ -23,16 +23,29 @@ describe('next defensive branch', () => {
     for (let n = 0; n < 3; n++) {
       expect(game.nextBranch()).toBe(true);
       const prefix = [...game.branchPlan];
-      if (n === 0) expect(prefix).toEqual([1]);
+      if (n === 0) expect(prefix).toEqual([0, 1]);
       // Replay fills unspecified later ties with their first deterministic choice.
       const full = [...prefix, ...Array(2 - prefix.length).fill(0)];
       encountered.push(full);
       game.branchPlan = full;
       game.branchChoices = [2, 2];
-      if (n === 1) expect(game.hasMoreBranches()).toBe(true); // queued sibling remains.
+      if (n === 1) expect(game.hasMoreBranches()).toBe(true);
     }
-    expect(encountered).toEqual([[0, 0], [1, 0], [0, 1], [1, 1]]);
+    expect(new Set(encountered.map((plan) => plan.join(',')))).toEqual(
+      new Set(['0,0', '1,0', '0,1', '1,1']),
+    );
     expect(game.nextBranch()).toBe(false);
+  });
+
+  it('repeats the branch order for the same deal', () => {
+    const first = new Game(deal());
+    const second = new Game(deal());
+    for (const game of [first, second]) {
+      game.branchPlan = [0, 0];
+      game.branchChoices = [2, 2];
+      expect(game.nextBranch()).toBe(true);
+    }
+    expect(first.branchPlan).toEqual(second.branchPlan);
   });
 
   it('cannot vary a forced first card, but still varies a later tie', () => {

@@ -196,9 +196,10 @@ export class Game {
    */
   branchPlan: number[] = [];
   branchChoices: number[] = [];
-  /** Breadth-first alternatives discovered on already played public paths. */
+  /** Unvisited alternatives discovered on already played public paths. */
   private pendingBranchPlans: number[][] = [];
   private seenBranchPlans = new Set<string>();
+  private branchRng: () => number;
   private tieCursor = 0;
   private randomiseTies = true;
 
@@ -207,6 +208,12 @@ export class Game {
 
   constructor(problem: Problem) {
     this.problem = problem;
+    const branchSeed = (
+      Math.imul(problem.north, 2654435761) ^
+      Math.imul(problem.south, 2246822519) ^
+      Math.imul(problem.target, 3266489917)
+    ) >>> 0;
+    this.branchRng = mulberry32(branchSeed);
     this.randomiseTies = Game.randomiseTiesByDefault;
     this.north = problem.north;
     this.south = problem.south;
@@ -325,10 +332,7 @@ export class Game {
     return this.pendingBranchPlans.length > 0 || this.branchAlternatives().length > 0;
   }
 
-  /**
-   * Explore the earliest differing tie first. Keep later alternatives in a
-   * queue, so changing the traversal order does not silently lose them.
-   */
+  /** Pick randomly among discovered, unvisited alternatives. */
   nextBranch(): boolean {
     this.positionVersion += 1;
     this.seenBranchPlans.add(this.branchKey(this.branchPlan));
@@ -336,8 +340,9 @@ export class Game {
       this.pendingBranchPlans.push(plan);
       this.seenBranchPlans.add(this.branchKey(plan));
     }
-    const plan = this.pendingBranchPlans.shift();
-    if (!plan) return false;
+    if (this.pendingBranchPlans.length === 0) return false;
+    const index = Math.floor(this.branchRng() * this.pendingBranchPlans.length);
+    const [plan] = this.pendingBranchPlans.splice(index, 1);
     this.restart(plan);
     return true;
   }
