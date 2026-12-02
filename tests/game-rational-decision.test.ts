@@ -95,4 +95,34 @@ describe('a defensive decision with frozen rational support', () => {
     expect(game.rationalLayouts()).toContain(holdingFive);
     expect(game.rationalEvents()[0].allowed.get(holdingFive)).toContain(3);
   });
+
+  it('applies the recommended supported card and records a tied branch', () => {
+    const game = deal();
+    game.play(false, 11);
+    const input = game.rationalInput();
+    const allowed = input.possible.map((index) => {
+      const legal = cardsOf(game.problem.layouts[index][WEST]);
+      return legal.length === 0 ? [null] : legal;
+    });
+    expect(game.applySuggestedDefence({
+      instanceId: input.instanceId, version: input.version,
+      indices: input.possible, allowed, recommended: [3], complete: true,
+    })).toBe(true);
+    expect(game.trick[1]).toBe(3);
+    expect(game.rationalEvents()[0].observed).toBe(3);
+  });
+
+  it('continues with legal defence when a complete route basis is unavailable', () => {
+    const game = deal();
+    game.play(false, 11);
+    const input = game.rationalInput();
+    expect(game.applySuggestedDefence({
+      instanceId: input.instanceId, version: input.version,
+      indices: input.possible, allowed: input.possible.map(() => []),
+      recommended: [], complete: false,
+    })).toBe(true);
+    expect(game.rationalEvents()).toHaveLength(1);
+    expect(game.rationalLayouts().length).toBeGreaterThan(0);
+    expect(game.trick).toHaveLength(2);
+  });
 });

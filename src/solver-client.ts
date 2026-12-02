@@ -170,13 +170,16 @@ export class SolverClient {
   /** Calculate the pre-play rational choices away from the UI thread. */
   rationalSupport(input: RationalSupportInput): Promise<{
     allowed: (Card | null)[][];
+    recommended: (Card | null)[];
+    declarerSuccessRate: number;
     complete: boolean;
   }> {
     return new Promise((resolve, reject) => {
       const requestId = this.nextRequestId++;
       this.pending.set(requestId, {
         kind: 'rational',
-        resolve: (value) => resolve(value as { allowed: (Card | null)[][]; complete: boolean }),
+        resolve: (value) => resolve(value as { allowed: (Card | null)[][];
+          recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean }),
         reject,
         timer: null,
       });
@@ -264,7 +267,8 @@ export class SolverClient {
         });
         return;
       case 'rational-support':
-        entry.resolve({ allowed: response.allowed, complete: response.complete });
+        entry.resolve({ allowed: response.allowed, recommended: response.recommended,
+          declarerSuccessRate: response.declarerSuccessRate, complete: response.complete });
         return;
       case 'defender-classes':
         entry.resolve(response.classes);

@@ -514,7 +514,7 @@ async function playCard(fromNorth: boolean, card: Card): Promise<void> {
     }
     void refreshRate();
   }
-  prefetchRoute();
+  void resumeDynamicDefence();
 }
 
 // ---- verified route answers (HANDOFF §13.64–13.67) -------------------------
@@ -594,6 +594,52 @@ function prefetchRoute(): void {
   // a declarer decision, so there is no route action to look up yet.
   if (!game || !game.northSouthToPlay) return;
   void optimalRouteFor(game.instanceId, game.routeVersion);
+}
+
+/** Resolve defensive turns off-thread, one public observation at a time. */
+let defenceRequestKey: string | null = null;
+async function resumeDynamicDefence(): Promise<void> {
+  try {
+    await resumeDynamicDefenceInner();
+  } catch (error) {
+    fileReport('后台求解失败', error);
+  }
+}
+
+async function resumeDynamicDefenceInner(): Promise<void> {
+  const current = game;
+  if (!current?.dynamicDefence) {
+    prefetchRoute();
+    return;
+  }
+  while (game === current && current.status === 'playing' && !current.awaitingClear &&
+      !current.northSouthToPlay) {
+    const input = current.rationalInput();
+    const key = routeKey(input.instanceId, input.version);
+    if (defenceRequestKey === key) return;
+    defenceRequestKey = key;
+    const { instanceId, version, ...request } = input;
+    let answer;
+    try {
+      answer = await session.rationalSupport({ ...request, aim: current.defenceAim });
+    } finally {
+      if (defenceRequestKey === key) defenceRequestKey = null;
+    }
+    if (game !== current || current.routeVersion !== version) return;
+    if (!answer) {
+      fileReport('后台求解失败', new Error('防守路线无答案'));
+      return;
+    }
+    try {
+      current.applySuggestedDefence({ ...answer, instanceId, version,
+        indices: request.possible });
+    } catch (error) {
+      fileReport('后台求解失败', error);
+      return;
+    }
+    render();
+  }
+  if (game === current) prefetchRoute();
 }
 
 /**
@@ -690,6 +736,7 @@ function installProblem(built: Problem, fixedUrl: boolean): void {
   game = new Game(built);
   // The verified route owns distribution pinning from here on (§13.54).
   game.routeAuthoritative = true;
+  game.dynamicDefence = true;
   void warmUpRoute();
   // Nothing has been played yet, so the exposed line's rate *is* the problem
   // rate: the first render needs no worker round trip.
@@ -810,6 +857,7 @@ function retryProblem(): void {
   requestAnimationFrame(() => {
     game = new Game(current);
     game.routeAuthoritative = true;
+    game.dynamicDefence = true;
     void warmUpRoute();
     game.applyMeasuredRate(current.successRate);
     setHint(false);
@@ -884,6 +932,7 @@ $('retry-branch').addEventListener('click', () => {
   dealAnimating = true;
   resetTrickAnimation();
   render();
+  void resumeDynamicDefence();
 });
 $('undo-card').addEventListener('click', () => {
   if (!game || session.busy) return;
@@ -893,6 +942,7 @@ $('undo-card').addEventListener('click', () => {
   resetTrickAnimation();
   render();
   void refreshRate();
+  void resumeDynamicDefence();
 });
 $('branch').addEventListener('click', () => {
   if (!game) return;
@@ -903,6 +953,7 @@ $('branch').addEventListener('click', () => {
     resetTrickAnimation();
     render();
     void refreshRate();
+    void resumeDynamicDefence();
   } else {
     messageEl.textContent = '没有更多分支了。';
   }
@@ -935,7 +986,7 @@ document.addEventListener('click', (event) => {
   if (game.clearTrick()) {
     render();
     void refreshRate();
-    prefetchRoute();
+    void resumeDynamicDefence();
   }
 });
 

@@ -116,3 +116,73 @@ export function observeWithConditionalFrontier(
     publicKey,
   );
 }
+
+/**
+ * The defence chooses an observation, then declarer may use the best complete
+ * conditional route for that observation. Only layouts where the card is
+ * rational at this decision enter its posterior support. Cooperation maximises
+ * declarer's best target-success rate; betrayal minimises it. Trick count breaks
+ * ties in the same direction.
+ * All tied cards are returned for the game's deterministic branch shuffle.
+ */
+export function bestDefensiveObservations(
+  layoutOrder: readonly number[],
+  weights: readonly number[],
+  allowed: ReadonlyMap<number, readonly DefensiveAction[]>,
+  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  target: number,
+  aim: 'cooperate' | 'betray' = 'betray',
+): { cards: DefensiveAction[]; declarerSuccessRate: number; declarerTricks: number } {
+  if (layoutOrder.length !== weights.length || profiles.length === 0) {
+    throw new Error('defensive choice requires a complete weighted route frontier');
+  }
+  const cards = profiles[0].cards;
+  const candidates: { card: DefensiveAction; success: number; tricks: number }[] = [];
+  for (let action = 0; action < cards.length; action++) {
+    const card = cards[action];
+    const slots = layoutOrder.flatMap((layout, slot) =>
+      allowed.get(layout)?.includes(card) ? [slot] : []);
+    if (slots.length === 0) continue;
+    const mass = slots.reduce((sum, slot) => sum + weights[slot], 0);
+    if (!(mass > 0)) throw new Error('defensive choice has no positive layout weight');
+    let bestSuccess = -Infinity;
+    let bestTricks = -Infinity;
+    for (const profile of profiles) {
+      if (profile.cards.length !== cards.length ||
+          profile.cards.some((value, i) => value !== cards[i]) ||
+          profile.outcomes.length !== cards.length * layoutOrder.length) {
+        throw new Error('inconsistent conditional frontier shape');
+      }
+      let successes = 0;
+      let tricks = 0;
+      for (const slot of slots) {
+        const value = profile.outcomes[action * layoutOrder.length + slot];
+        if (value < 0) throw new Error('rational action lacks a conditional result');
+        successes += weights[slot] * Number(value >= target);
+        tricks += weights[slot] * value;
+      }
+      const success = successes / mass;
+      const trickRate = tricks / mass;
+      if (success > bestSuccess + 1e-12 ||
+          (Math.abs(success - bestSuccess) <= 1e-12 && trickRate > bestTricks)) {
+        bestSuccess = success;
+        bestTricks = trickRate;
+      }
+    }
+    candidates.push({ card, success: bestSuccess, tricks: bestTricks });
+  }
+  if (candidates.length === 0) throw new Error('no rational defensive observation');
+  const bestSuccess = aim === 'cooperate'
+    ? Math.max(...candidates.map((c) => c.success))
+    : Math.min(...candidates.map((c) => c.success));
+  const tied = candidates
+    .filter((c) => Math.abs(c.success - bestSuccess) <= 1e-12)
+    .map((c) => c.tricks);
+  const bestTricks = aim === 'cooperate' ? Math.max(...tied) : Math.min(...tied);
+  return {
+    cards: candidates.filter((c) => Math.abs(c.success - bestSuccess) <= 1e-12 &&
+      Math.abs(c.tricks - bestTricks) <= 1e-12).map((c) => c.card),
+    declarerSuccessRate: bestSuccess,
+    declarerTricks: bestTricks,
+  };
+}

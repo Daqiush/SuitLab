@@ -746,6 +746,12 @@ export class Game {
     return [...this.rationalHistory.layouts];
   }
 
+  get defenceAim(): 'cooperate' | 'betray' {
+    return this.measureRate() < this.problem.successRate - 1e-9
+      ? 'betray'
+      : 'cooperate';
+  }
+
   rationalEvents(): RationalHistory['events'] {
     return [...this.rationalHistory.events];
   }
@@ -795,6 +801,33 @@ export class Game {
     this.positionVersion += 1;
     this.advance();
     return true;
+  }
+
+  /** Apply the worker's best rational card, preserving tied branch choices. */
+  applySuggestedDefence(answer: {
+    instanceId: number;
+    version: number;
+    indices: number[];
+    allowed: DefensiveAction[][];
+    recommended: DefensiveAction[];
+    complete: boolean;
+  }): boolean {
+    if (answer.instanceId !== this.instanceId || answer.version !== this.positionVersion) return false;
+    if (!this.dynamicDefence || this.status !== 'playing' || this.awaitingClear ||
+        (this.currentSeat !== WEST && this.currentSeat !== EAST)) return false;
+    if (answer.indices.length !== this.rationalHistory.layouts.length ||
+        answer.indices.some((index, slot) => index !== this.rationalHistory.layouts[slot])) {
+      throw new Error('rational answer does not match historical support');
+    }
+    if ((answer.complete && answer.recommended.length === 0) ||
+        answer.recommended.some((card) =>
+      !answer.allowed.some((options) => options.includes(card)))) {
+      throw new Error('worker recommended no historically supported defensive card');
+    }
+    const card = answer.recommended.length > 0
+      ? this.pickTie(answer.recommended)
+      : this.choiceForDefence().card;
+    return this.applyDefensiveObservation({ ...answer, card });
   }
 
   /**

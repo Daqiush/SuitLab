@@ -3,7 +3,8 @@ import { hand } from '../src/core/cards';
 import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
 import { extractPlan } from '../src/core/plan-extract';
 import { RationalHistory } from '../src/core/rational-history';
-import { observeWithConditionalFrontier, observeWithRouteFrontier } from '../src/core/rational-support';
+import { bestDefensiveObservations, conditionalDefenceChoices,
+  observeWithConditionalFrontier, observeWithRouteFrontier } from '../src/core/rational-support';
 import { highestOf, type Plan } from '../src/core/route-value';
 
 const plans: Plan[] = [12, 11, 8, 6, 1].map((first) => ({
@@ -62,5 +63,22 @@ describe('rational support from complete conditional profiles', () => {
     expect(afterJack.events[0].allowed.get(11)).toEqual([4]);
     expect(afterJack.events[0].allowed.get(12)).toEqual([4]);
     expect(afterJack.layouts).toEqual([10]);
+  });
+
+  it('chooses the rational observation that defeats every remaining target-four route', () => {
+    const extracted = extractPlan({ layouts, start: prefix, target: 4, conditionalFrontier: true });
+    const order = [10, 11, 12];
+    const positions = new Map(layouts.map((layout, i) => [order[i],
+      { hands: layout.hands, ...prefix, target: 4 }]));
+    const allowed = conditionalDefenceChoices(order, EAST, positions, order,
+      extracted.conditionalProfiles!, true);
+    const choice = bestDefensiveObservations(order, layouts.map((l) => l.weight),
+      allowed, extracted.conditionalProfiles!, 4);
+    expect(choice.cards).toEqual([4]); // East 6, leaving the two small-card layouts.
+    expect(choice.declarerSuccessRate).toBe(0);
+    const cooperation = bestDefensiveObservations(order, layouts.map((l) => l.weight),
+      allowed, extracted.conditionalProfiles!, 4, 'cooperate');
+    expect(cooperation.cards).toEqual([9, 10]); // East J/Q leave the QJ layout.
+    expect(cooperation.declarerSuccessRate).toBe(1);
   });
 });

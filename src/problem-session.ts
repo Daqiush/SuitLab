@@ -25,6 +25,8 @@ export interface SolverRequester {
   }>;
   rationalSupport?(input: RationalSupportInput): Promise<{
     allowed: (Card | null)[][];
+    recommended: (Card | null)[];
+    declarerSuccessRate: number;
     complete: boolean;
   }>;
   defenderClasses(solverId: number): Promise<[Card, Card[]][]>;
@@ -110,6 +112,8 @@ export class ProblemSession {
   /** Defensive choices calculated before the card is shown. */
   async rationalSupport(input: Omit<RationalSupportInput, 'solverId'>): Promise<{
     allowed: (Card | null)[][];
+    recommended: (Card | null)[];
+    declarerSuccessRate: number;
     complete: boolean;
   } | null> {
     const solverId = this.problem?.solverId;

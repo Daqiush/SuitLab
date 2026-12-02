@@ -15,13 +15,13 @@
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
-import { extractPlan } from './core/plan-extract';
-import { conditionalDefenceChoices } from './core/rational-support';
-import { EAST, NORTH, SOUTH, WEST, type Seat } from './core/dd';
+import { ExtractBudgetExceeded, extractPlan, type ExtractResult } from './core/plan-extract';
+import { bestDefensiveObservations, conditionalDefenceChoices } from './core/rational-support';
+import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
-import type { Card } from './core/cards';
+import { cardsOf, type Card } from './core/cards';
 import type {
   ManualSolveInput,
   MeasureLineInput,
@@ -84,7 +84,8 @@ export interface SolverRegistry {
     bestRate: number;
     playedRate: number;
   };
-  rationalSupport(input: RationalSupportInput): { allowed: (Card | null)[][]; complete: boolean };
+  rationalSupport(input: RationalSupportInput): { allowed: (Card | null)[][];
+    recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean };
 }
 
 export function createSolverRegistry(): SolverRegistry {
@@ -202,7 +203,9 @@ export function createSolverRegistry(): SolverRegistry {
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);
       const seat = ((input.leader + input.trick.length) % 4) as Seat;
       if (seat !== WEST && seat !== EAST) throw new Error('rational support requires a defensive turn');
-      if (input.possible.length === 0) return { allowed: [], complete: true };
+      if (input.possible.length === 0) return {
+        allowed: [], recommended: [], declarerSuccessRate: 0, complete: true,
+      };
       const weights = layoutWeights(entry.payload.north, entry.payload.south, entry.payload.layouts);
       const layouts = input.possible.map((index) => {
         const layout = entry.payload.layouts[index];
@@ -212,14 +215,64 @@ export function createSolverRegistry(): SolverRegistry {
       });
       const start = { leader: input.leader, trick: input.trick, tricksNS: input.tricksNS,
         entries: input.entries, played: input.played, tricks: input.tricks };
-      const result = extractPlan({ layouts, start, target: entry.payload.target,
-        conditionalFrontier: true });
+      let result: ExtractResult;
+      try {
+        result = extractPlan({ layouts, start, target: entry.payload.target,
+          conditionalFrontier: true,
+          budget: { maxMemoStates: 100_000, maxWitnessNodes: 150_000, maxMillis: 1_000 },
+        });
+      } catch (error) {
+        if (!(error instanceof ExtractBudgetExceeded)) throw error;
+        // An incomplete route basis cannot rule out a legal defensive card.
+        const allowed: (Card | null)[][] = layouts.map((layout) => {
+          const legal = cardsOf(layout.hands[seat]);
+          return legal.length === 0 ? [null] : legal;
+        });
+        // Keep the fallback search off the UI thread too. This is a heuristic
+        // over legal layouts, not a claim that rational route coverage exists.
+        const solver = new DoubleDummySolver();
+        const actions = [...new Set(allowed.flat())];
+        const scores = actions.map((card) => {
+          let mass = 0;
+          let successes = 0;
+          let tricks = 0;
+          for (let slot = 0; slot < layouts.length; slot++) {
+            if (!allowed[slot].includes(card)) continue;
+            const layout = layouts[slot];
+            const hands = [...layout.hands] as Hands;
+            if (card !== null) hands[seat] &= ~(1 << card);
+            const total = input.tricksNS + solver.solve({ hands,
+              leader: input.leader, trick: [...input.trick, card],
+              northEntries: input.entries }).tricks;
+            mass += layout.weight;
+            successes += layout.weight * Number(total >= entry.payload.target);
+            tricks += layout.weight * total;
+          }
+          return { card, success: successes / mass, tricks: tricks / mass };
+        });
+        const bestSuccess = input.aim === 'cooperate'
+          ? Math.max(...scores.map((score) => score.success))
+          : Math.min(...scores.map((score) => score.success));
+        const tiedTricks = scores.filter((score) =>
+          Math.abs(score.success - bestSuccess) <= 1e-12).map((score) => score.tricks);
+        const bestTricks = input.aim === 'cooperate'
+          ? Math.max(...tiedTricks) : Math.min(...tiedTricks);
+        return { allowed, recommended: scores.filter((score) =>
+          Math.abs(score.success - bestSuccess) <= 1e-12 &&
+          Math.abs(score.tricks - bestTricks) <= 1e-12).map((score) => score.card),
+        declarerSuccessRate: bestSuccess, complete: false };
+      }
       const positions = new Map(input.possible.map((index, slot) => [index, {
         hands: layouts[slot].hands, ...start, target: entry.payload.target,
       }]));
       const choices = conditionalDefenceChoices(input.possible, seat, positions,
         input.possible, result.conditionalProfiles ?? [], true);
-      return { allowed: input.possible.map((index) => [...choices.get(index)!]), complete: true };
+      const choice = bestDefensiveObservations(input.possible,
+        layouts.map((layout) => layout.weight), choices, result.conditionalProfiles ?? [],
+        entry.payload.target, input.aim);
+      return { allowed: input.possible.map((index) => [...choices.get(index)!]),
+        recommended: choice.cards, declarerSuccessRate: choice.declarerSuccessRate,
+        complete: true };
     },
     measure(input) {      const entry = solvers.get(input.solverId);
       if (!entry) throw new Error(`unknown solverId: ${input.solverId}`);

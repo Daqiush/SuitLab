@@ -53,6 +53,15 @@ export interface ExtractInput {
   returnFrontiers?: boolean;
   /** At a defensive root, keep each (observed card, layout) trick-count profile. */
   conditionalFrontier?: boolean;
+  /** Optional hard limits for an experimental full conditional frontier. */
+  budget?: { maxMemoStates: number; maxWitnessNodes: number; maxMillis: number };
+}
+
+export class ExtractBudgetExceeded extends Error {
+  constructor() {
+    super('conditional route frontier exceeded its search budget');
+    this.name = 'ExtractBudgetExceeded';
+  }
 }
 
 interface Action {
@@ -250,6 +259,15 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   const n = input.layouts.length;
   const memo = new Map<string, Entry[]>();
   let routeTables = 0;
+  const startedAt = Date.now();
+  const checkBudget = (): void => {
+    const budget = input.budget;
+    if (budget && (memo.size >= budget.maxMemoStates ||
+        routeTables >= budget.maxWitnessNodes ||
+        Date.now() - startedAt >= budget.maxMillis)) {
+      throw new ExtractBudgetExceeded();
+    }
+  };
   let startNode: Node;
   let rootCards: (Card | null)[] = [];
 
@@ -262,6 +280,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   };
 
   const solve = (node: Node): Entry[] => {
+    checkBudget();
     if (node.trick.length === 4) {
       const resolved = resolveTrick(node.leader, node.trick)!;
       const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
@@ -313,6 +332,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
           const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
           for (const entry of solve(next)) {
             routeTables += 1; // one witness node per decision, no map copy
+            if (input.budget && (routeTables & 255) === 0) checkBudget();
             all.push({
               outcomes: entry.outcomes,
               witness: { kind: 'decision', key, action, child: entry.witness },
@@ -352,6 +372,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
               else outcomes[i] = Math.min(a, b);
             }
             routeTables += 1;
+            if (input.budget && (routeTables & 255) === 0) checkBudget();
             // `branches()` collapses a single child, so the base may itself be a
             // decision or a leaf — it must not be dropped when merging.
             const baseChildren =

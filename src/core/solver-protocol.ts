@@ -77,7 +77,10 @@ export interface OptimalRouteInput {
 
 /** The defensive decision before its card is revealed; `possible` is the
  * history-supported layout order and the reply follows that exact order. */
-export type RationalSupportInput = Omit<OptimalRouteInput, 'playedCard'>;
+export type RationalSupportInput = Omit<OptimalRouteInput, 'playedCard'> & {
+  /** Choose a support-preserving card for an optimal or a mistaken declarer line. */
+  aim?: 'cooperate' | 'betray';
+};
 
 export type SolverRequest =
   | { type: 'solve-manual'; requestId: number; input: ManualSolveInput }
@@ -105,7 +108,7 @@ export type SolverResponse =
       bestRate: number;
       playedRate: number }
   | { type: 'rational-support'; requestId: number; allowed: (Card | null)[][];
-      complete: boolean }
+      recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }

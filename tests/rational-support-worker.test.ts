@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { hand } from '../src/core/cards';
+import { cardsOf, hand } from '../src/core/cards';
 import { EAST, SOUTH, WEST } from '../src/core/dd';
 import { problemFromHands, problemToPayload } from '../src/core/problem';
 import { createSolverRegistry, handleSolverRequest } from '../src/solver.worker';
 
 describe('rational-support worker at a defensive decision', () => {
   it('returns frozen pre-play choices in the requested layout order', () => {
-    const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 3);
+    const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
     if (!problem?.line) throw new Error('expected a solved deal');
     const registry = createSolverRegistry();
     const solverId = registry.store(problem.line, problemToPayload(problem));
@@ -19,17 +19,52 @@ describe('rational-support worker at a defensive decision', () => {
     ));
     expect(possible.every((index) => index >= 0)).toBe(true);
 
+    const input = {
+      solverId, possible, north: hand('AT9'), south: hand('432'),
+      westPlayed: hand('5'), eastPlayed: 0,
+      leader: SOUTH, trick: [11, 3, 6], tricksNS: 0, entries: Infinity,
+      played: [11, 3, 6], tricks: [],
+    };
     const response = handleSolverRequest({ type: 'rational-support', requestId: 7,
-      input: {
-        solverId, possible, north: hand('AT9'), south: hand('432'),
-        westPlayed: hand('5'), eastPlayed: 0,
-        leader: SOUTH, trick: [11, 3, 6], tricksNS: 0, entries: Infinity,
-        played: [11, 3, 6], tricks: [],
-      },
+      input,
     }, undefined, registry);
     expect(response.type).toBe('rational-support');
     if (response.type !== 'rational-support') return;
     expect(response.complete).toBe(true);
     expect(response.allowed).toEqual([[9, 10], [4], [4]]);
+    expect(response.recommended).toEqual([4]);
+    expect(response.declarerSuccessRate).toBe(0);
+    const cooperation = handleSolverRequest({ type: 'rational-support', requestId: 9,
+      input: { ...input, aim: 'cooperate' },
+    }, undefined, registry);
+    if (cooperation.type !== 'rational-support') throw new Error('unexpected response');
+    expect(cooperation.allowed).toEqual(response.allowed);
+    expect(cooperation.recommended).toEqual([9, 10]);
+    expect(cooperation.declarerSuccessRate).toBe(1);
+  });
+
+  it('keeps all legal cards when the full route frontier exceeds its budget', () => {
+    const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
+    if (!problem?.line) throw new Error('expected a solved deal');
+    const registry = createSolverRegistry();
+    const solverId = registry.store(problem.line, problemToPayload(problem));
+    const possible = problem.layouts.map((_, index) => index).slice(0, 8);
+    const response = handleSolverRequest({ type: 'rational-support', requestId: 8,
+      input: {
+        solverId, possible, north: hand('AT98'), south: hand('432'),
+        westPlayed: 0, eastPlayed: 0,
+        leader: SOUTH, trick: [11], tricksNS: 0, entries: Infinity,
+        played: [11], tricks: [],
+      },
+    }, undefined, registry);
+    if (response.type !== 'rational-support') throw new Error('unexpected response');
+    expect(response.complete).toBe(false);
+    expect(response.recommended.length).toBeGreaterThan(0);
+    expect(response.allowed).toEqual(possible.map((index) => {
+      const legal = cardsOf(problem.layouts[index][WEST]);
+      return legal.length === 0 ? [null] : legal;
+    }));
+    expect(response.recommended.every((card) => response.allowed.some((row) => row.includes(card))))
+      .toBe(true);
   });
 });
