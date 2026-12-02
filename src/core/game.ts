@@ -196,6 +196,9 @@ export class Game {
    */
   branchPlan: number[] = [];
   branchChoices: number[] = [];
+  /** Breadth-first alternatives discovered on already played public paths. */
+  private pendingBranchPlans: number[][] = [];
+  private seenBranchPlans = new Set<string>();
   private tieCursor = 0;
   private randomiseTies = true;
 
@@ -319,28 +322,49 @@ export class Game {
 
   /** True when some recorded tie still has an unvisited alternative. */
   hasMoreBranches(): boolean {
-    return this.branchPlan.some(
-      (choice, index) => choice + 1 < (this.branchChoices[index] ?? 1),
-    );
+    return this.pendingBranchPlans.length > 0 || this.branchAlternatives().length > 0;
   }
 
   /**
-   * Replay the deal taking the next alternative at the last tie that still
-   * has one (odometer order). Returns false when every branch was visited.
+   * Explore the earliest differing tie first. Keep later alternatives in a
+   * queue, so changing the traversal order does not silently lose them.
    */
   nextBranch(): boolean {
     this.positionVersion += 1;
-    for (let index = this.branchPlan.length - 1; index >= 0; index--) {
-      const total = this.branchChoices[index] ?? 1;
-      const choice = this.branchPlan[index] ?? 0;
-      if (choice + 1 < total) {
+    this.seenBranchPlans.add(this.branchKey(this.branchPlan));
+    for (const plan of this.branchAlternatives()) {
+      this.pendingBranchPlans.push(plan);
+      this.seenBranchPlans.add(this.branchKey(plan));
+    }
+    const plan = this.pendingBranchPlans.shift();
+    if (!plan) return false;
+    this.restart(plan);
+    return true;
+  }
+
+  /** Trailing zero choices are the deterministic defaults of a replay prefix. */
+  private branchKey(plan: readonly number[]): string {
+    let length = plan.length;
+    while (length > 1 && plan[length - 1] === 0) length--;
+    return plan.slice(0, length).join(',');
+  }
+
+  private branchAlternatives(): number[][] {
+    const alternatives: number[][] = [];
+    const queued = new Set<string>();
+    for (let index = 0; index < this.branchChoices.length && index < this.branchPlan.length; index++) {
+      const total = this.branchChoices[index];
+      for (let choice = 0; choice < total; choice++) {
+        if (choice === this.branchPlan[index]) continue;
         const plan = this.branchPlan.slice(0, index + 1);
-        plan[index] = choice + 1;
-        this.restart(plan);
-        return true;
+        plan[index] = choice;
+        const key = this.branchKey(plan);
+        if (this.seenBranchPlans.has(key) || queued.has(key)) continue;
+        queued.add(key);
+        alternatives.push(plan);
       }
     }
-    return false;
+    return alternatives;
   }
 
   private pickTie<T>(options: T[]): T {
