@@ -62,8 +62,13 @@ export interface ExtractInput {
 }
 
 export class ExtractBudgetExceeded extends Error {
-  constructor() {
-    super('conditional route frontier exceeded its search budget');
+  constructor(
+    readonly reason: 'memo' | 'work' | 'time',
+    readonly memoStates: number,
+    readonly workItems: number,
+    readonly elapsedMs: number,
+  ) {
+    super(`conditional route frontier exceeded its ${reason} budget`);
     this.name = 'ExtractBudgetExceeded';
   }
 }
@@ -203,16 +208,24 @@ function expand(witness: Witness): Map<string, Action> {
 }
 
 /** Per-layout or root (card, layout) dominance. */
-function prune(entries: Entry[], useProfile = false): Entry[] {
+function prune(entries: Entry[], useProfile = false, checkBudget?: () => void): Entry[] {
   const kept: Entry[] = [];
   const seen = new Set<string>();
+  const unique: Entry[] = [];
+  let scanned = 0;
   for (const entry of entries) {
+    if (checkBudget && (++scanned & 255) === 0) checkBudget();
     const vector = useProfile ? entry.profile! : entry.outcomes;
     const signature = vector.join(',');
     if (seen.has(signature)) continue;
     seen.add(signature);
-
-    const dominated = entries.some((other) => {
+    unique.push(entry);
+  }
+  let comparisons = 0;
+  for (const entry of unique) {
+    const vector = useProfile ? entry.profile! : entry.outcomes;
+    const dominated = unique.some((other) => {
+      if (checkBudget && (++comparisons & 4095) === 0) checkBudget();
       if (other === entry) return false;
       let everywhere = true;
       let strict = false;
@@ -258,16 +271,21 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     throw new Error('conditional profiles require a defensive root');
   }
   const n = input.layouts.length;
+  // The worker uses only (card, layout) numbers in this mode. A coarse memo
+  // cannot supply replayable public-history keys, so retaining witnesses here
+  // only wastes memory; the search work counter still enforces its budget.
+  const valuesOnly = input.conditionalFrontier === true && input.coarseMemo === true;
   const memo = new Map<string, Entry[]>();
   let routeTables = 0;
   const startedAt = Date.now();
   const checkBudget = (): void => {
     const budget = input.budget;
-    if (budget && (memo.size >= budget.maxMemoStates ||
-        routeTables >= budget.maxWitnessNodes ||
-        Date.now() - startedAt >= budget.maxMillis)) {
-      throw new ExtractBudgetExceeded();
-    }
+    if (!budget) return;
+    const reason = memo.size >= budget.maxMemoStates ? 'memo'
+      : routeTables >= budget.maxWitnessNodes ? 'work'
+      : Date.now() - startedAt >= budget.maxMillis ? 'time' : null;
+    if (reason) throw new ExtractBudgetExceeded(reason, memo.size,
+      routeTables, Date.now() - startedAt);
   };
   let startNode: Node;
   let rootCards: (Card | null)[] = [];
@@ -332,15 +350,15 @@ export function extractPlan(input: ExtractInput): ExtractResult {
           // Only a lead (or a hand-over lead) moves the lead; following does not.
           const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
           for (const entry of solve(next)) {
-            routeTables += 1; // one witness node per decision, no map copy
+            routeTables += 1; // candidate work count, also guards value-only search
             if (input.budget && (routeTables & 255) === 0) checkBudget();
             all.push({
               outcomes: entry.outcomes,
-              witness: { kind: 'decision', key, action, child: entry.witness },
+              witness: valuesOnly ? LEAF : { kind: 'decision', key, action, child: entry.witness },
             });
           }
         }
-        result = prune(all);
+        result = prune(all, false, input.budget ? checkBudget : undefined);
       }
     } else {
       const rootProfile = input.conditionalFrontier === true && node === startNode;
@@ -376,22 +394,21 @@ export function extractPlan(input: ExtractInput): ExtractResult {
             if (input.budget && (routeTables & 255) === 0) checkBudget();
             // `branches()` collapses a single child, so the base may itself be a
             // decision or a leaf — it must not be dropped when merging.
-            const baseChildren =
-              base.witness.kind === 'branches'
-                ? base.witness.children
-                : base.witness.kind === 'leaf'
-                  ? []
-                  : [base.witness];
             next.push({
               outcomes,
-              witness: branches([...baseChildren, ce.witness]),
+              witness: valuesOnly ? LEAF : branches([
+                ...(base.witness.kind === 'branches'
+                  ? base.witness.children
+                  : base.witness.kind === 'leaf' ? [] : [base.witness]),
+                ce.witness,
+              ]),
               profile: rootProfile
                 ? Int8Array.from([...(base.profile ?? []), ...ce.outcomes])
                 : undefined,
             });
           }
         }
-        combined = prune(next, rootProfile);
+        combined = prune(next, rootProfile, input.budget ? checkBudget : undefined);
         if (combined.length === 0) break;
       }
       result = combined;
@@ -427,7 +444,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
     }
   }
 
-  const route = expand(best.witness);
+  const route = valuesOnly ? new Map<string, Action>() : expand(best.witness);
   const planFromRoute = (actions: Map<string, Action>): Plan => ({
     lead(view) {
       if (input.coarseMemo) {
@@ -469,7 +486,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       ? frontier.map((entry) => ({
           cards: [...rootCards],
           outcomes: Int8Array.from(entry.profile!),
-          plan: planFromRoute(expand(entry.witness)),
+          plan: planFromRoute(valuesOnly ? route : expand(entry.witness)),
         }))
       : undefined,
   };
