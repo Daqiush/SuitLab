@@ -43,7 +43,7 @@ describe('rational-support worker at a defensive decision', () => {
     expect(cooperation.declarerSuccessRate).toBe(1);
   });
 
-  it('keeps all legal cards when the full route frontier exceeds its budget', () => {
+  it('completes the conditional frontier for eight layouts with the coarse cache', () => {
     const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
     if (!problem?.line) throw new Error('expected a solved deal');
     const registry = createSolverRegistry();
@@ -58,13 +58,36 @@ describe('rational-support worker at a defensive decision', () => {
       },
     }, undefined, registry);
     if (response.type !== 'rational-support') throw new Error('unexpected response');
+    expect(response.complete).toBe(true);
+    expect(response.recommended.length).toBeGreaterThan(0);
+    expect(response.allowed.every((row, slot) => {
+      const legal = cardsOf(problem.layouts[possible[slot]][WEST]);
+      return row.length > 0 && row.every((card) =>
+        legal.length === 0 ? card === null : card !== null && legal.includes(card));
+    })).toBe(true);
+    expect(response.recommended.every((card) => response.allowed.some((row) => row.includes(card))))
+      .toBe(true);
+  });
+
+  it('keeps all legal cards when a larger frontier exceeds its budget', () => {
+    const problem = problemFromHands(hand('KQJ84'), hand('T2'), Infinity, SOUTH, 4);
+    if (!problem?.line) throw new Error('expected a solved deal');
+    const registry = createSolverRegistry();
+    const solverId = registry.store(problem.line, problemToPayload(problem));
+    const possible = problem.layouts.map((_, index) => index);
+    const response = handleSolverRequest({ type: 'rational-support', requestId: 10,
+      input: {
+        solverId, possible, north: hand('KQJ84'), south: hand('2'),
+        westPlayed: 0, eastPlayed: 0, leader: SOUTH, trick: [8],
+        tricksNS: 0, entries: Infinity, played: [8], tricks: [],
+      },
+    }, undefined, registry);
+    if (response.type !== 'rational-support') throw new Error('unexpected response');
     expect(response.complete).toBe(false);
     expect(response.recommended.length).toBeGreaterThan(0);
     expect(response.allowed).toEqual(possible.map((index) => {
       const legal = cardsOf(problem.layouts[index][WEST]);
       return legal.length === 0 ? [null] : legal;
     }));
-    expect(response.recommended.every((card) => response.allowed.some((row) => row.includes(card))))
-      .toBe(true);
   });
 });

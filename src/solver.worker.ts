@@ -218,8 +218,8 @@ export function createSolverRegistry(): SolverRegistry {
       let result: ExtractResult;
       try {
         result = extractPlan({ layouts, start, target: entry.payload.target,
-          conditionalFrontier: true,
-          budget: { maxMemoStates: 100_000, maxWitnessNodes: 150_000, maxMillis: 1_000 },
+          conditionalFrontier: true, coarseMemo: true,
+          budget: { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 1_000 },
         });
       } catch (error) {
         if (!(error instanceof ExtractBudgetExceeded)) throw error;

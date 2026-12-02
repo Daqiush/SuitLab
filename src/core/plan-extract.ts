@@ -51,7 +51,11 @@ export interface ExtractInput {
    * mistake. `-1` marks a layout that is not in that branch at all.
    */
   returnFrontiers?: boolean;
-  /** At a defensive root, keep each (observed card, layout) trick-count profile. */
+  /**
+   * At a defensive root, keep each (observed card, layout) trick-count profile.
+   * With coarseMemo, only the numeric profiles are reusable: the returned plans
+   * deliberately reject playback because their public-history keys may differ.
+   */
   conditionalFrontier?: boolean;
   /** Optional hard limits for an experimental full conditional frontier. */
   budget?: { maxMemoStates: number; maxWitnessNodes: number; maxMillis: number };
@@ -249,9 +253,6 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 }
 
 export function extractPlan(input: ExtractInput): ExtractResult {
-  if (input.conditionalFrontier && input.coarseMemo) {
-    throw new Error('conditional profiles require the fine public-history key');
-  }
   if (input.conditionalFrontier &&
       isDeclarer(seatAt(input.start.leader, input.start.trick.length))) {
     throw new Error('conditional profiles require a defensive root');
