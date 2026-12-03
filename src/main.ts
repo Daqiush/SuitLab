@@ -41,6 +41,7 @@ const cancelEl = $<HTMLButtonElement>('cancel-solve');
 
 let problem: Problem | null = null;
 let game: Game | null = null;
+let defenderClassesLoad: { problem: Problem; promise: Promise<void> } | null = null;
 let currentOptions: MoveOption[] = [];
 /** Legal moves for the current decision (cheap; no rates). */
 let currentMoves: { fromNorth: boolean; card: Card; entryLead: boolean }[] = [];
@@ -630,6 +631,8 @@ async function resumeDynamicDefenceInner(): Promise<void> {
       fileReport('后台求解失败', new Error('防守路线无答案'));
       return;
     }
+    await loadDefenderClasses();
+    if (game !== current || current.routeVersion !== version) return;
     try {
       current.applySuggestedDefence({ ...answer, instanceId, version,
         indices: request.possible });
@@ -752,10 +755,15 @@ function installProblem(built: Problem, fixedUrl: boolean): void {
 }
 
 /** Fill in the deal's equivalence classes once the worker has computed them. */
-async function loadDefenderClasses(): Promise<void> {
-  if (!problem || problem.defenderClasses) return;
-  const loaded = await session.loadDefenderClasses();
-  if (loaded) void refreshRate();
+function loadDefenderClasses(): Promise<void> {
+  const current = problem;
+  if (!current || current.defenderClasses) return Promise.resolve();
+  if (defenderClassesLoad?.problem === current) return defenderClassesLoad.promise;
+  const promise = session.loadDefenderClasses().then((loaded) => {
+    if (loaded && problem === current) void refreshRate();
+  });
+  defenderClassesLoad = { problem: current, promise };
+  return promise;
 }
 
 function syncDealInputs(): void {

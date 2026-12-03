@@ -867,8 +867,14 @@ export class Game {
       throw new Error('worker recommended no historically supported defensive card');
     }
     const aim = this.defenceAim;
-    const card = answer.recommended.length > 0
-      ? this.pickTie(answer.recommended)
+    // A different spot card in the same defender class is not a new branch.
+    // Until classes arrive, do not claim that any two recommended cards are
+    // distinct branches; the UI waits for the class request before this call.
+    const recommended = this.problem.defenderClasses
+      ? this.dedupeByClass(answer.recommended.map((card) => ({ card }))).map(({ card }) => card)
+      : answer.recommended.slice(0, 1);
+    const card = recommended.length > 0
+      ? this.pickTie(recommended)
       : this.choiceForDefence().card;
     const applied = this.applyDefensiveObservation({ ...answer, card });
     if (applied && answer.complete && this.status === 'playing' &&
