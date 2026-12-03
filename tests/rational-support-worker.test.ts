@@ -39,7 +39,7 @@ describe('rational-support worker at a defensive decision', () => {
     }, undefined, registry);
     if (cooperation.type !== 'rational-support') throw new Error('unexpected response');
     expect(cooperation.allowed).toEqual(response.allowed);
-    expect(cooperation.recommended).toEqual([9, 10]);
+    expect(cooperation.recommended).toEqual([9]); // Q/J swap is symmetric here.
     expect(cooperation.declarerSuccessRate).toBe(1);
   });
 

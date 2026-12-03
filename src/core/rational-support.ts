@@ -1,5 +1,6 @@
 import { cardsOf } from './cards';
-import { NORTH, SOUTH, type Seat } from './dd';
+import { NORTH, SOUTH, type Hands, type Seat } from './dd';
+import { swapDefenderOwnership } from './equivalence';
 import { nonDominated, rationalDefenceCards, type RationalPosition } from './rational';
 import { RationalHistory, type DefensiveAction } from './rational-history';
 import type { ExtractResult } from './plan-extract';
@@ -9,6 +10,45 @@ export interface RouteFrontierForRationality {
   readonly plans: readonly Plan[];
   /** Must cover every declarer route admitted by the chosen rationality rule. */
   readonly complete: boolean;
+}
+
+/**
+ * Quotient recommended observations by the complete conditional result table.
+ * Two cards share a branch only when exchanging their ownership maps every
+ * live layout onto another live layout and the entire set of conditional
+ * route outcomes agrees after that permutation. A matching target rate alone
+ * is insufficient: the full trick counts and the layout correspondence matter.
+ */
+export function distinctConditionalObservations(
+  layouts: readonly Hands[],
+  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  recommended: readonly DefensiveAction[],
+): DefensiveAction[] {
+  if (profiles.length === 0) return [...recommended];
+  const cards = profiles[0].cards;
+  const n = layouts.length;
+  const byLayout = new Map(layouts.map((hands, index) => [hands.join(','), index]));
+  const equivalent = (a: DefensiveAction, b: DefensiveAction): boolean => {
+    if (a === b) return true;
+    if (a === null || b === null || byLayout.size !== n) return false;
+    const ai = cards.indexOf(a);
+    const bi = cards.indexOf(b);
+    if (ai < 0 || bi < 0) throw new Error('conditional frontier omits recommended card');
+    const swapped = swapDefenderOwnership(layouts, a, b);
+    const permutation = swapped.map((hands) => byLayout.get(hands.join(',')) ?? -1);
+    if (permutation.some((index) => index < 0)) return false;
+    const signatures = (cardIndex: number, permute: (index: number) => number): string[] =>
+      profiles.map((profile) => Array.from({ length: n }, (_, index) =>
+        profile.outcomes[cardIndex * n + permute(index)]).join(',')).sort();
+    const left = signatures(ai, (index) => index);
+    const right = signatures(bi, (index) => permutation[index]);
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  };
+  const representatives: DefensiveAction[] = [];
+  for (const card of recommended) {
+    if (!representatives.some((other) => equivalent(card, other))) representatives.push(card);
+  }
+  return representatives;
 }
 
 /**

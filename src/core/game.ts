@@ -383,7 +383,7 @@ export class Game {
     return alternatives;
   }
 
-  private pickTie<T>(options: T[]): T {
+  private pickTie<T>(options: T[], preferred?: T): T {
     if (options.length === 0) throw new Error('no tie options');
     const index = this.tieCursor++;
     // Shuffle the equally-good branches deterministically per node, so that
@@ -405,7 +405,9 @@ export class Game {
     this.branchChoices[index] = shuffled.length;
     let choice = this.branchPlan[index];
     if (choice === undefined || choice < 0 || choice >= shuffled.length) {
-      choice = this.randomiseTies ? Math.floor(Math.random() * shuffled.length) : 0;
+      choice = preferred === undefined
+        ? this.randomiseTies ? Math.floor(Math.random() * shuffled.length) : 0
+        : shuffled.indexOf(preferred);
     }
     this.branchPlan[index] = choice;
     return shuffled[choice];
@@ -868,16 +870,12 @@ export class Game {
       throw new Error('worker recommended no historically supported defensive card');
     }
     const aim = this.defenceAim;
-    // A different spot card in the same defender class is not a new branch.
-    // Until classes arrive, do not claim that any two recommended cards are
-    // distinct branches; the UI waits for the class request before this call.
-    const recommended = this.problem.defenderClasses
-      ? this.dedupeByClass(answer.recommended.map((card) => ({ card })), ({ card }) =>
-        answer.allowed.map((choices) => Number(choices.includes(card))).join(''))
-        .map(({ card }) => card)
-      : answer.recommended.slice(0, 1);
+    // The worker reduces a complete conditional table to one representative
+    // per observation class. On a budget fallback it includes every legal
+    // observation, because none has been proved irrational or equivalent.
+    const recommended = answer.recommended;
     const card = recommended.length > 0
-      ? this.pickTie(recommended)
+      ? this.pickTie(recommended, answer.complete ? undefined : recommended[0])
       : this.choiceForDefence().card;
     const applied = this.applyDefensiveObservation({ ...answer, card });
     if (applied && answer.complete && this.status === 'playing' &&
@@ -1029,8 +1027,12 @@ export class Game {
 
   /** How defensive cards fold into equivalence classes for step matching. */
   private defenderClassOf(): (card: Card) => string {
-    return (card) => defensiveActionClassKey(
-      this.problem.defenderClasses, card, this.north, this.south);
+    // The root distribution-table grouping does not prove equivalence of a
+    // defensive observation at this point in the play.
+    return this.dynamicDefence
+      ? (card) => String(card)
+      : (card) => defensiveActionClassKey(
+        this.problem.defenderClasses, card, this.north, this.south);
   }
 
   /** Cards North/South have committed to so far (diagnostics and tests). */

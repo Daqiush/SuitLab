@@ -631,8 +631,6 @@ async function resumeDynamicDefenceInner(): Promise<void> {
       fileReport('后台求解失败', new Error('防守路线无答案'));
       return;
     }
-    await loadDefenderClasses();
-    if (game !== current || current.routeVersion !== version) return;
     try {
       current.applySuggestedDefence({ ...answer, instanceId, version,
         indices: request.possible });

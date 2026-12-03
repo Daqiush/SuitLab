@@ -16,7 +16,7 @@ import { generateProblem, problemFromHands, problemFromPayload, problemToPayload
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
 import { ExtractBudgetExceeded, extractPlan, type ExtractResult } from './core/plan-extract';
-import { bestDefensiveObservations, conditionalDefenceChoices } from './core/rational-support';
+import { bestDefensiveObservations, conditionalDefenceChoices, distinctConditionalObservations } from './core/rational-support';
 import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './core/dd';
 import { defenderEquivalenceClasses } from './core/equivalence';
 import { GameHost } from './core/game-host';
@@ -211,7 +211,7 @@ export function createSolverRegistry(): SolverRegistry {
         const layout = entry.payload.layouts[index];
         if (!layout) throw new Error(`unknown layout: ${index}`);
         return { hands: [input.south, layout[WEST] & ~input.westPlayed,
-          input.north, layout[EAST] & ~input.eastPlayed], weight: weights[index] };
+          input.north, layout[EAST] & ~input.eastPlayed] as Hands, weight: weights[index] };
       });
       const start = { leader: input.leader, trick: input.trick, tricksNS: input.tricksNS,
         entries: input.entries, played: input.played, tricks: input.tricks };
@@ -257,10 +257,15 @@ export function createSolverRegistry(): SolverRegistry {
           Math.abs(score.success - bestSuccess) <= 1e-12).map((score) => score.tricks);
         const bestTricks = input.aim === 'cooperate'
           ? Math.max(...tiedTricks) : Math.min(...tiedTricks);
-        return { allowed, recommended: scores.filter((score) =>
+        const preferred = scores.filter((score) =>
           Math.abs(score.success - bestSuccess) <= 1e-12 &&
-          Math.abs(score.tricks - bestTricks) <= 1e-12).map((score) => score.card),
-        declarerSuccessRate: bestSuccess, complete: false };
+          Math.abs(score.tricks - bestTricks) <= 1e-12).map((score) => score.card);
+        // Without a complete route basis none of the other legal observations
+        // has been ruled out. Keep the heuristic first for the initial deal,
+        // and expose the others to the branch explorer.
+        return { allowed,
+          recommended: [...preferred, ...actions.filter((card) => !preferred.includes(card))],
+          declarerSuccessRate: bestSuccess, complete: false };
       }
       const positions = new Map(input.possible.map((index, slot) => [index, {
         hands: layouts[slot].hands, ...start, target: entry.payload.target,
@@ -271,7 +276,9 @@ export function createSolverRegistry(): SolverRegistry {
         layouts.map((layout) => layout.weight), choices, result.conditionalProfiles ?? [],
         entry.payload.target, input.aim);
       return { allowed: input.possible.map((index) => [...choices.get(index)!]),
-        recommended: choice.cards, declarerSuccessRate: choice.declarerSuccessRate,
+        recommended: distinctConditionalObservations(
+          layouts.map((layout) => layout.hands), result.conditionalProfiles ?? [], choice.cards),
+        declarerSuccessRate: choice.declarerSuccessRate,
         complete: true };
     },
     measure(input) {      const entry = solvers.get(input.solverId);
