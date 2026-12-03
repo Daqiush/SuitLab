@@ -1,10 +1,11 @@
 /**
- * Defender card equivalence, as observed in SuitPlay's West-East table.
+ * Defender ownership-swap grouping, as observed in SuitPlay's West-East table.
  *
- * A defender card is interchangeable with another when swapping their
- * ownership between West and East never distinguishes any layout: for every
- * goal the table reports, a layout and its swapped twin have the same outcome
- * under the optimal line.
+ * A pair belongs to the same table group when swapping their ownership
+ * between West and East leaves each layout's root result unchanged at the
+ * goals checked. This is weaker than equivalence of two observed plays at a
+ * later defensive node; defensiveActionClassKey refines it using the cards
+ * North/South still hold.
  *
  * That is *not* "the swap keeps the score the same" — swapping two cards only
  * permutes the layout space, so scores are preserved for free. The test has to
@@ -16,7 +17,7 @@
  * Cost: one solve per goal, then pure index arithmetic per candidate pair.
  */
 
-import { Card } from './cards';
+import { Card, countOf } from './cards';
 import { EAST, Hands, WEST } from './dd';
 import { LineSolver, type LineState } from './line';
 
@@ -120,4 +121,23 @@ export function defenderEquivalenceClasses(
 export function classOf(classes: Map<Card, string>, card: Card): number[] {
   const id = classes.get(card);
   return id === undefined ? [] : id.split(',').map(Number);
+}
+
+/**
+ * A table class alone does not make two observed plays interchangeable. A
+ * declarer card still held between their ranks can distinguish their trick
+ * outcomes (e.g. South 9 between defender T and 8). As cards are played,
+ * that rank boundary can disappear (North 3 between defender 4 and 2).
+ */
+export function defensiveActionClassKey(
+  tableClasses: ReadonlyMap<Card, readonly Card[]> | undefined,
+  card: Card,
+  north: number,
+  south: number,
+): string {
+  const members = tableClasses?.get(card);
+  if (!members || members.length === 0) return String(card);
+  const tableKey = [...members].sort((a, b) => a - b).join(',');
+  const lowerDeclarerCards = countOf((north | south) & ((1 << card) - 1));
+  return `${tableKey}|${lowerDeclarerCards}`;
 }

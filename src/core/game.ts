@@ -27,6 +27,7 @@ import {
 import { Problem } from './problem';
 import { LineSolver, LineState, layoutWeights, type ForcedStep } from './line';
 import { mulberry32 } from './rng';
+import { defensiveActionClassKey } from './equivalence';
 import { RationalHistory, type DefensiveAction } from './rational-history';
 import { fineRouteKey } from './plan-recover';
 
@@ -871,7 +872,9 @@ export class Game {
     // Until classes arrive, do not claim that any two recommended cards are
     // distinct branches; the UI waits for the class request before this call.
     const recommended = this.problem.defenderClasses
-      ? this.dedupeByClass(answer.recommended.map((card) => ({ card }))).map(({ card }) => card)
+      ? this.dedupeByClass(answer.recommended.map((card) => ({ card })), ({ card }) =>
+        answer.allowed.map((choices) => Number(choices.includes(card))).join(''))
+        .map(({ card }) => card)
       : answer.recommended.slice(0, 1);
     const card = recommended.length > 0
       ? this.pickTie(recommended)
@@ -1026,9 +1029,8 @@ export class Game {
 
   /** How defensive cards fold into equivalence classes for step matching. */
   private defenderClassOf(): (card: Card) => string {
-    const classes = this.problem.defenderClasses;
-    if (!classes) return (card) => String(card);
-    return (card) => String(classes.get(card) ?? card);
+    return (card) => defensiveActionClassKey(
+      this.problem.defenderClasses, card, this.north, this.south);
   }
 
   /** Cards North/South have committed to so far (diagnostics and tests). */
@@ -1255,14 +1257,17 @@ export class Game {
    * 7, 6 and 4 are the same card as far as the deal is concerned, so 下一分支
    * must not walk them as three separate branches.
    */
-  private dedupeByClass<T extends { card: Card | null }>(tied: T[]): T[] {
+  private dedupeByClass<T extends { card: Card | null }>(
+    tied: T[], supportOf?: (candidate: T) => string,
+  ): T[] {
     const classes = this.problem.defenderClasses;
     if (!classes) return tied;
     const seen = new Set<string>();
     const unique: T[] = [];
     for (const candidate of tied) {
-      const members = candidate.card === null ? undefined : classes.get(candidate.card);
-      const key = members && members.length > 0 ? [...members].sort((a, b) => a - b).join(',') : String(candidate.card);
+      const actionKey = candidate.card === null ? 'void' :
+        defensiveActionClassKey(classes, candidate.card, this.north, this.south);
+      const key = `${actionKey}|${supportOf?.(candidate) ?? ''}`;
       if (seen.has(key)) continue;
       seen.add(key);
       unique.push(candidate);
