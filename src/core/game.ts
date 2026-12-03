@@ -332,7 +332,7 @@ export class Game {
     return this.pendingBranchPlans.length > 0 || this.branchAlternatives().length > 0;
   }
 
-  /** Pick randomly among discovered, unvisited alternatives. */
+  /** Vary the earliest discovered tie first; shuffle alternatives at that tie. */
   nextBranch(): boolean {
     this.positionVersion += 1;
     this.seenBranchPlans.add(this.branchKey(this.branchPlan));
@@ -341,7 +341,17 @@ export class Game {
       this.seenBranchPlans.add(this.branchKey(plan));
     }
     if (this.pendingBranchPlans.length === 0) return false;
-    const index = Math.floor(this.branchRng() * this.pendingBranchPlans.length);
+    let earliest = Infinity;
+    const candidates: number[] = [];
+    for (let i = 0; i < this.pendingBranchPlans.length; i++) {
+      const length = this.pendingBranchPlans[i].length;
+      if (length < earliest) {
+        earliest = length;
+        candidates.length = 0;
+      }
+      if (length === earliest) candidates.push(i);
+    }
+    const index = candidates[Math.floor(this.branchRng() * candidates.length)];
     const [plan] = this.pendingBranchPlans.splice(index, 1);
     this.restart(plan);
     return true;

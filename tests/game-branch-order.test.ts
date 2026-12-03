@@ -14,7 +14,7 @@ function deal(): Problem {
 }
 
 describe('next defensive branch', () => {
-  it('randomly selects discovered branches, then visits all combinations once', () => {
+  it('changes the earliest available defensive tie before later ties', () => {
     const game = new Game(deal());
     const encountered: number[][] = [[0, 0]];
     game.branchPlan = [0, 0];
@@ -23,7 +23,7 @@ describe('next defensive branch', () => {
     for (let n = 0; n < 3; n++) {
       expect(game.nextBranch()).toBe(true);
       const prefix = [...game.branchPlan];
-      if (n === 0) expect(prefix).toEqual([0, 1]);
+      if (n === 0) expect(prefix).toEqual([1]);
       // Replay fills unspecified later ties with their first deterministic choice.
       const full = [...prefix, ...Array(2 - prefix.length).fill(0)];
       encountered.push(full);
@@ -35,6 +35,14 @@ describe('next defensive branch', () => {
       new Set(['0,0', '1,0', '0,1', '1,1']),
     );
     expect(game.nextBranch()).toBe(false);
+  });
+
+  it('shuffles alternatives at the same early tie reproducibly', () => {
+    const game = new Game(deal());
+    game.branchPlan = [0, 0];
+    game.branchChoices = [3, 2];
+    expect(game.nextBranch()).toBe(true);
+    expect(game.branchPlan).toEqual([2]);
   });
 
   it('repeats the branch order for the same deal', () => {
