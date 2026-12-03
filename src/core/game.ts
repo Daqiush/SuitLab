@@ -383,11 +383,11 @@ export class Game {
     return alternatives;
   }
 
-  private pickTie<T>(options: T[], preferred?: T): T {
+  private pickTie<T>(options: T[], preferred?: readonly T[]): T {
     if (options.length === 0) throw new Error('no tie options');
     const index = this.tieCursor++;
-    // Shuffle the equally-good branches deterministically per node, so that
-    // "下一分支" does not simply walk the cards in rank order.
+    // Shuffle alternatives deterministically per node. When some rational
+    // actions are better for the current defence aim, start with one of those.
     const seed =
       (this.problem.north * 2654435761 +
         this.problem.south * 40503 +
@@ -405,9 +405,13 @@ export class Game {
     this.branchChoices[index] = shuffled.length;
     let choice = this.branchPlan[index];
     if (choice === undefined || choice < 0 || choice >= shuffled.length) {
-      choice = preferred === undefined
-        ? this.randomiseTies ? Math.floor(Math.random() * shuffled.length) : 0
-        : shuffled.indexOf(preferred);
+      const preferredIndices = preferred === undefined ? [] : shuffled.flatMap(
+        (item, slot) => preferred.includes(item) ? [slot] : [],
+      );
+      choice = preferredIndices.length > 0
+        ? preferredIndices[this.randomiseTies
+          ? Math.floor(Math.random() * preferredIndices.length) : 0]
+        : this.randomiseTies ? Math.floor(Math.random() * shuffled.length) : 0;
     }
     this.branchPlan[index] = choice;
     return shuffled[choice];
@@ -852,6 +856,7 @@ export class Game {
     indices: number[];
     allowed: DefensiveAction[][];
     recommended: DefensiveAction[];
+    branches?: DefensiveAction[];
     declarerSuccessRate: number;
     complete: boolean;
   }): boolean {
@@ -870,12 +875,18 @@ export class Game {
       throw new Error('worker recommended no historically supported defensive card');
     }
     const aim = this.defenceAim;
-    // The worker reduces a complete conditional table to one representative
-    // per observation class. On a budget fallback it includes every legal
-    // observation, because none has been proved irrational or equivalent.
-    const recommended = answer.recommended;
-    const card = recommended.length > 0
-      ? this.pickTie(recommended, answer.complete ? undefined : recommended[0])
+    // Start with a best card for the current aim, while 下一分支 can visit all
+    // historically allowed observation classes. A budget fallback supplies
+    // every legal observation without claiming those alternatives are optimal.
+    const branches = answer.branches ?? answer.recommended;
+    if (branches.some((card) => !answer.allowed.some((options) => options.includes(card)))) {
+      throw new Error('worker supplied an unsupported defensive branch');
+    }
+    if (answer.recommended.some((card) => !branches.includes(card))) {
+      throw new Error('worker omitted a preferred defensive branch');
+    }
+    const card = branches.length > 0
+      ? this.pickTie(branches, answer.recommended)
       : this.choiceForDefence().card;
     const applied = this.applyDefensiveObservation({ ...answer, card });
     if (applied && answer.complete && this.status === 'playing' &&

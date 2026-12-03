@@ -195,9 +195,9 @@ describe('SolverClient', () => {
     expect(workers[0].posted[0].type).toBe('rational-support');
     const requestId = workers[0].posted[0].requestId;
     workers[0].reply({ type: 'rational-support', requestId,
-      allowed: [[9, 10], [4]], recommended: [4], declarerSuccessRate: 0,
+      allowed: [[9, 10], [4]], recommended: [4], branches: [4, 9, 10], declarerSuccessRate: 0,
       complete: true });
     await expect(support).resolves.toEqual({ allowed: [[9, 10], [4]],
-      recommended: [4], declarerSuccessRate: 0, complete: true });
+      recommended: [4], branches: [4, 9, 10], declarerSuccessRate: 0, complete: true });
   });
 });

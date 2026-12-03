@@ -171,6 +171,7 @@ export class SolverClient {
   rationalSupport(input: RationalSupportInput): Promise<{
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
+    branches: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   }> {
@@ -179,7 +180,8 @@ export class SolverClient {
       this.pending.set(requestId, {
         kind: 'rational',
         resolve: (value) => resolve(value as { allowed: (Card | null)[][];
-          recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean }),
+          recommended: (Card | null)[]; branches: (Card | null)[];
+          declarerSuccessRate: number; complete: boolean }),
         reject,
         timer: null,
       });
@@ -268,6 +270,7 @@ export class SolverClient {
         return;
       case 'rational-support':
         entry.resolve({ allowed: response.allowed, recommended: response.recommended,
+          branches: response.branches,
           declarerSuccessRate: response.declarerSuccessRate, complete: response.complete });
         return;
       case 'defender-classes':

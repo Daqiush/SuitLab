@@ -85,7 +85,8 @@ export interface SolverRegistry {
     playedRate: number;
   };
   rationalSupport(input: RationalSupportInput): { allowed: (Card | null)[][];
-    recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean };
+    recommended: (Card | null)[]; branches: (Card | null)[];
+    declarerSuccessRate: number; complete: boolean };
 }
 
 export function createSolverRegistry(): SolverRegistry {
@@ -204,7 +205,7 @@ export function createSolverRegistry(): SolverRegistry {
       const seat = ((input.leader + input.trick.length) % 4) as Seat;
       if (seat !== WEST && seat !== EAST) throw new Error('rational support requires a defensive turn');
       if (input.possible.length === 0) return {
-        allowed: [], recommended: [], declarerSuccessRate: 0, complete: true,
+        allowed: [], recommended: [], branches: [], declarerSuccessRate: 0, complete: true,
       };
       const weights = layoutWeights(entry.payload.north, entry.payload.south, entry.payload.layouts);
       const layouts = input.possible.map((index) => {
@@ -263,8 +264,8 @@ export function createSolverRegistry(): SolverRegistry {
         // Without a complete route basis none of the other legal observations
         // has been ruled out. Keep the heuristic first for the initial deal,
         // and expose the others to the branch explorer.
-        return { allowed,
-          recommended: [...preferred, ...actions.filter((card) => !preferred.includes(card))],
+        return { allowed, recommended: preferred,
+          branches: [...preferred, ...actions.filter((card) => !preferred.includes(card))],
           declarerSuccessRate: bestSuccess, complete: false };
       }
       const positions = new Map(input.possible.map((index, slot) => [index, {
@@ -275,9 +276,16 @@ export function createSolverRegistry(): SolverRegistry {
       const choice = bestDefensiveObservations(input.possible,
         layouts.map((layout) => layout.weight), choices, result.conditionalProfiles ?? [],
         entry.payload.target, input.aim);
-      return { allowed: input.possible.map((index) => [...choices.get(index)!]),
+      const liveHands = layouts.map((layout) => layout.hands);
+      const profiles = result.conditionalProfiles ?? [];
+      const allowedByLayout = input.possible.map((index) => [...choices.get(index)!]);
+      const rationalCards = [...new Set(input.possible.flatMap((index) => choices.get(index)!))];
+      return { allowed: allowedByLayout,
         recommended: distinctConditionalObservations(
-          layouts.map((layout) => layout.hands), result.conditionalProfiles ?? [], choice.cards),
+          liveHands, profiles, choice.cards, allowedByLayout),
+        branches: distinctConditionalObservations(liveHands, profiles,
+          [...choice.cards, ...rationalCards.filter((card) => !choice.cards.includes(card))],
+          allowedByLayout),
         declarerSuccessRate: choice.declarerSuccessRate,
         complete: true };
     },

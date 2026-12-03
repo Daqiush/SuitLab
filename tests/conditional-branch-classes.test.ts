@@ -33,7 +33,7 @@ describe('defensive branches use the conditional result table', () => {
     game.play(false, 3); // South 5
     const uncertainWest = answer();
     expect(uncertainWest.complete).toBe(false); // no proof that West must play K
-    expect(new Set(uncertainWest.recommended))
+    expect(new Set(uncertainWest.branches))
       .toEqual(new Set(uncertainWest.allowed.flat()));
     observe(11); // West K
     game.play(true, 12); // North A
@@ -41,6 +41,7 @@ describe('defensive branches use the conditional result table', () => {
     const east = answer();
     expect(east.complete).toBe(true);
     expect(east.recommended).toEqual([8]); // T remains its own observation
+    expect(new Set(east.branches)).toEqual(new Set([0, 6, 8, null]));
     const input = game.rationalInput();
     const weights = layoutWeights(problem.north, problem.south, problem.layouts);
     const live = input.possible.map((index) => ({
@@ -56,13 +57,16 @@ describe('defensive branches use the conditional result table', () => {
     expect(distinctConditionalObservations(
       live.map(({ hands }) => hands), table.conditionalProfiles!, [0, 2, 6, 8],
     )).toEqual([0, 6, 8]); // 2/4 same; 8/T different.
-    observe(8);
+    expect(game.applySuggestedDefence(east)).toBe(true);
+    expect(game.eastPlayed).toBe(hand('T'));
+    expect(game.branchChoices).toEqual([4]);
     game.clearTrick();
     game.play(false, 7); // South 9
     expect(game.currentSeat).toBe(WEST);
     const west = answer();
     expect(west.complete).toBe(true);
     expect(west.recommended).toEqual([0, 6]); // 2/4 one class; 8 separate
+    expect(west.branches).toEqual([0, 6]);
     expect(west.allowed.some((cards) => cards.includes(2))).toBe(true);
     expect(west.allowed.some((cards) => cards.includes(0))).toBe(true);
     observe(6); // West 8
@@ -76,6 +80,7 @@ describe('defensive branches use the conditional result table', () => {
       problem.layouts[index][WEST] === hand('K84') &&
       problem.layouts[index][EAST] === hand('T2'))).toBe(true);
     expect(eastSecond.recommended).toEqual([0, null]); // East 2/4 one branch.
+    expect(eastSecond.branches).toEqual([0, null]);
   });
 
   it('does not split a proven 2/4 class by which layout holds the card', () => {
@@ -90,9 +95,24 @@ describe('defensive branches use the conditional result table', () => {
     // The worker already reduced the complete conditional table to one
     // representative. The game must preserve that result without an older
     // ownership-support signature splitting the class again.
-    expect(west.recommended).toEqual([0, 6]);
+    expect(west.branches).toEqual([0, 6]);
     expect(game.applySuggestedDefence(west)).toBe(true);
     expect(game.branchChoices).toEqual([2]);
+  });
+
+  it('replays a rational East reaction from another layout after the initial T', () => {
+    const { game, answer, observe } = setup();
+    game.play(false, 3);
+    observe(11);
+    game.play(true, 12);
+    expect(game.applySuggestedDefence(answer())).toBe(true);
+    expect(game.eastPlayed).toBe(hand('T'));
+    expect(game.nextBranch()).toBe(true);
+    game.play(false, 3);
+    observe(11);
+    game.play(true, 12);
+    expect(game.applySuggestedDefence(answer())).toBe(true);
+    expect(game.eastPlayed).not.toBe(hand('T'));
   });
 
   it('starts with the heuristic card but leaves every legal unproven response explorable', () => {

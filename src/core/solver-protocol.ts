@@ -108,7 +108,10 @@ export type SolverResponse =
       bestRate: number;
       playedRate: number }
   | { type: 'rational-support'; requestId: number; allowed: (Card | null)[][];
-      recommended: (Card | null)[]; declarerSuccessRate: number; complete: boolean }
+      /** Best actions for the current defence aim. */
+      recommended: (Card | null)[]; branches: (Card | null)[];
+      /** All distinct rational observations; all legal ones on budget fallback. */
+      declarerSuccessRate: number; complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }
   | { type: 'timed-out'; requestId: number }

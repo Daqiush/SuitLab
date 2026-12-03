@@ -26,6 +26,7 @@ export interface SolverRequester {
   rationalSupport?(input: RationalSupportInput): Promise<{
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
+    branches: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   }>;
@@ -113,6 +114,7 @@ export class ProblemSession {
   async rationalSupport(input: Omit<RationalSupportInput, 'solverId'>): Promise<{
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
+    branches: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   } | null> {
