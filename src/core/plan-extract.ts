@@ -13,7 +13,7 @@
 
 import { cardsOf, countOf, type Card } from './cards';
 import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './dd';
-import { nextLead, resolveTrick } from './rules';
+import { leadFromHand, nextLead, resolveTrick } from './rules';
 import type { Plan } from './route-value';
 
 export interface ExtractLayout {
@@ -443,9 +443,8 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
     }
 
     const seat = seatAt(node.leader, node.trick.length);
-    // Only a genuinely singleton belief is fully known. With South void no
-    // optional South-to-North transfer is possible, so the DD and frontier
-    // entry models agree. Restrict to short endings to keep each call bounded.
+    // Only a genuinely singleton belief is fully known. Restrict this shortcut
+    // to short, South-void endings to keep each scalar call bounded.
     if (endgameSolver && node !== startNode && handAt(node, SOUTH, index) === 0 &&
         countOf(handAt(node, NORTH, index)) <= 4 && aliveLayouts(node).length === 1) {
       const hands = [SOUTH, WEST, NORTH, EAST].map((seat) =>
@@ -499,7 +498,8 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
           const handSeat = action.fromNorth ? NORTH : SOUTH;
           const child = play(node, handSeat, action.card);
           // Only a lead (or a hand-over lead) moves the lead; following does not.
-          const next: Node = lead ? { ...child, leader: handSeat } : { ...child };
+          const next: Node = lead
+            ? { ...child, ...leadFromHand(node.leader, handSeat, node.entries) } : child;
           for (const entry of solve(next)) {
             routeTables += 1; // candidate work count, also guards value-only search
             if (input.budget && (routeTables & 255) === 0) checkBudget();

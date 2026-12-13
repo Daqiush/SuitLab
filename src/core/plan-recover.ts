@@ -6,7 +6,7 @@
 
 import { cardsOf, type Card } from './cards';
 import { NORTH, SOUTH, type Seat } from './dd';
-import { nextLead, resolveTrick } from './rules';
+import { leadFromHand, nextLead, resolveTrick } from './rules';
 import { coarseStateKeyOf, extractPlan, type ExtractInput } from './plan-extract';
 import type { Plan } from './route-value';
 
@@ -156,7 +156,8 @@ export function recoverDeclarerRoute(input: ExtractInput): RecoverResult {
    */
   const childOf = (node: Node, seat: Seat, card: Card | null): Node => {
     const played = play(node, seat, card);
-    return node.trick.length === 0 ? { ...played, leader: seat } : played;
+    return node.trick.length === 0
+      ? { ...played, ...leadFromHand(node.leader, seat, node.entries) } : played;
   };
 
   /**

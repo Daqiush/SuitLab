@@ -43,6 +43,21 @@ export interface NextLead {
   stuck: boolean;
 }
 
+/** Choose the declarer hand leading an empty trick. Switching from South to
+ * North spends an entry immediately, before North's card is exposed. Staying
+ * in the same hand or handing over from North to South is free. */
+export function leadFromHand(
+  leader: Seat,
+  hand: Seat,
+  entries: number,
+): { leader: Seat; entries: number } {
+  if (leader === SOUTH && hand === NORTH) {
+    if (entries <= 0) throw new Error('North lead requires an entry');
+    return { leader: hand, entries: entries - 1 };
+  }
+  return { leader: hand, entries };
+}
+
 export function nextLead(
   winner: Seat,
   northCards: number,

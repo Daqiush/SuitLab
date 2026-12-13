@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hand } from '../src/core/cards';
 import { EAST, NORTH, SOUTH, WEST } from '../src/core/dd';
-import { nextLead, resolveTrick } from '../src/core/rules';
+import { leadFromHand, nextLead, resolveTrick } from '../src/core/rules';
 
 // Card indices: A=12 K=11 Q=10 J=9 T=8 ... 2=0.
 const A = 12;
@@ -36,6 +36,23 @@ describe('resolveTrick', () => {
 
   it('returns null for an empty trick', () => {
     expect(resolveTrick(SOUTH, [])).toBeNull();
+  });
+});
+
+describe('leadFromHand', () => {
+  it.each([1, 2, Infinity])('spends exactly one of %s entries for a South-to-North handover', (entries) => {
+    expect(leadFromHand(SOUTH, NORTH, entries)).toEqual({ leader: NORTH, entries: entries - 1 });
+  });
+
+  it('keeps natural leads and the free North-to-South handover free', () => {
+    expect(leadFromHand(NORTH, NORTH, 0)).toEqual({ leader: NORTH, entries: 0 });
+    expect(leadFromHand(NORTH, SOUTH, 1)).toEqual({ leader: SOUTH, entries: 1 });
+    expect(leadFromHand(SOUTH, SOUTH, 1)).toEqual({ leader: SOUTH, entries: 1 });
+  });
+
+  it('does not charge twice when nextLead already bought an entry for void South', () => {
+    const lead = nextLead(WEST, hand('AKQ'), 0, 1);
+    expect(leadFromHand(lead.leader, NORTH, lead.entries)).toEqual({ leader: NORTH, entries: 0 });
   });
 });
 

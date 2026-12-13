@@ -23,6 +23,7 @@ import { defenderEquivalenceClasses, distinctEqualValueObservations } from './co
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
 import { cardsOf, type Card } from './core/cards';
+import { leadFromHand } from './core/rules';
 import type {
   ManualSolveInput,
   MeasureLineInput,
@@ -170,8 +171,12 @@ export function createSolverRegistry(options: {
       // decides whether the deal betrays, without any double-dummy shortcut.
       let forcedReached: boolean[] | undefined;
       let forcedScore = result.score;
-      const played = input.playedCard;      if (played && (played.card !== action.card || played.fromNorth !== action.fromNorth)) {
+      const played = input.playedCard;
+      if (played && (played.card !== action.card || played.fromNorth !== action.fromNorth)) {
         const handSeat = played.fromNorth ? NORTH : SOUTH;
+        const lead = input.trick.length === 0
+          ? leadFromHand(input.leader, handSeat, input.entries)
+          : { leader: input.leader, entries: input.entries };
         const forcedLayouts = layouts.map((layout) => {
           const hands = [...layout.hands];
           hands[handSeat] &= ~(1 << played.card);
@@ -180,10 +185,10 @@ export function createSolverRegistry(options: {
         const forced = extractOptimalPlan({
           layouts: forcedLayouts,
           start: {
-            leader: input.trick.length === 0 ? handSeat : input.leader,
+            leader: lead.leader,
             trick: [...input.trick, played.card],
             tricksNS: input.tricksNS,
-            entries: input.entries,
+            entries: lead.entries,
             played: [...input.played, played.card],
             tricks: input.tricks,
           },

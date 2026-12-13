@@ -12,7 +12,7 @@
 
 import { Card, cardsOf } from './cards';
 import { NORTH, SOUTH, type Seat } from './dd';
-import { nextLead, resolveTrick } from './rules';
+import { leadFromHand, nextLead, resolveTrick } from './rules';
 
 export interface PublicView {
   leader: Seat;
@@ -114,13 +114,14 @@ function search(pos: Position, plan: Plan, memo: Map<string, number>): number {
   const cached = memo.get(key);
   if (cached !== undefined) return cached;
 
-  const play = (hand: Seat, card: Card | null, leader: Seat): number => {
+  const play = (hand: Seat, card: Card | null, leader: Seat, entries = pos.entries): number => {
     const hands = [...pos.hands];
     if (card !== null) hands[hand] &= ~(1 << card);
     const next: Position = {
       ...pos,
       hands,
       leader,
+      entries,
       trick: [...pos.trick, card],
       played: card === null ? pos.played : [...pos.played, card],
     };
@@ -131,7 +132,8 @@ function search(pos: Position, plan: Plan, memo: Map<string, number>): number {
   if (pos.trick.length === 0 && (seat === NORTH || seat === SOUTH)) {
     const choice = plan.lead(viewOf(pos), seat);
     const hand: Seat = choice.fromNorth ? NORTH : SOUTH;
-    result = play(hand, choice.card, hand); // the hand-over sets the leader
+    const lead = leadFromHand(pos.leader, hand, pos.entries);
+    result = play(hand, choice.card, lead.leader, lead.entries);
   } else if (seat === NORTH || seat === SOUTH) {
     const mask = pos.hands[seat];
     result = play(seat, mask === 0 ? null : plan.follow(viewOf(pos), seat), pos.leader);
