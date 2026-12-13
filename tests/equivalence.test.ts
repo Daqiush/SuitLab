@@ -89,4 +89,17 @@ describe('defender equivalence (SuitPlay grouping)', () => {
     },
     300_000,
   );
+
+  it(
+    'keeps the ten separate in the worker result for AQJ763|95',
+    () => {
+      const problem = problemFromHands(hand('AQJ763'), hand('95'), 1, SOUTH, 6);
+      expect(problem).not.toBeNull();
+      const registry = createSolverRegistry();
+      const solverId = registry.store(problem!.line!, problemToPayload(problem!));
+      const classes = new Map<Card, Card[]>(registry.classes(solverId));
+      expect(text(classes.get(8 as Card) ?? [])).toBe('T');
+    },
+    300_000,
+  );
 });
