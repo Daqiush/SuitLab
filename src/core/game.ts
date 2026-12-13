@@ -96,6 +96,7 @@ interface GameSnapshot {
   refutation: number | null;
   deviation: { rate: number; bestRate: number } | null;
   awaitingClear: boolean;
+  stuckAfterClear: boolean;
   trickLeader: Seat;
   tricks: { leader: Seat; cards: (Card | null)[] }[];
   measuredRate: number | null;
@@ -142,6 +143,8 @@ export class Game {
 
   /** A finished trick stays on the table until the player clears it. */
   awaitingClear = false;
+  /** A stuck entry position settles only after its completed trick is collected. */
+  private stuckAfterClear = false;
 
   /** Seat that led the trick currently shown on the table. */
   trickLeader: Seat = SOUTH;
@@ -200,6 +203,7 @@ export class Game {
   /** Unvisited alternatives discovered on already played public paths. */
   private pendingBranchPlans: number[][] = [];
   private seenBranchPlans = new Set<string>();
+  private observedBranchPrefixes = new Set<string>();
   private branchRng: () => number;
   private tieCursor = 0;
   private randomiseTies = true;
@@ -248,6 +252,7 @@ export class Game {
     this.deviation = null;
     this.ledger = this.problem.successRate;
     this.awaitingClear = false;
+    this.stuckAfterClear = false;
     this.trickLeader = this.problem.openingLeader;
     this.tricks = [];
     this.exposedPath.length = 0;
@@ -288,6 +293,7 @@ export class Game {
       refutation: this.refutation,
       deviation: this.deviation ? { ...this.deviation } : null,
       awaitingClear: this.awaitingClear,
+      stuckAfterClear: this.stuckAfterClear,
       trickLeader: this.trickLeader,
       tricks: this.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] })),
       measuredRate: this.measuredRate,
@@ -318,6 +324,7 @@ export class Game {
     this.refutation = snapshot.refutation;
     this.deviation = snapshot.deviation ? { ...snapshot.deviation } : null;
     this.awaitingClear = snapshot.awaitingClear;
+    this.stuckAfterClear = snapshot.stuckAfterClear;
     this.trickLeader = snapshot.trickLeader;
     this.tricks = snapshot.tricks.map((trick) => ({ leader: trick.leader, cards: [...trick.cards] }));
     this.measuredRate = snapshot.measuredRate;
@@ -337,6 +344,15 @@ export class Game {
   nextBranch(): boolean {
     this.positionVersion += 1;
     this.seenBranchPlans.add(this.branchKey(this.branchPlan));
+    // Only branchChoices have actually been visited; a longer branchPlan can
+    // still be a requested replay prefix. Remember every observed prefix so a
+    // short replay does not repeat an already-seen early reaction.
+    for (let length = 1; length <= Math.min(this.branchPlan.length, this.branchChoices.length); length++) {
+      this.observedBranchPrefixes.add(this.branchKey(this.branchPlan.slice(0, length)));
+    }
+    this.pendingBranchPlans = this.pendingBranchPlans.filter(
+      (plan) => !this.observedBranchPrefixes.has(this.branchKey(plan)),
+    );
     for (const plan of this.branchAlternatives()) {
       this.pendingBranchPlans.push(plan);
       this.seenBranchPlans.add(this.branchKey(plan));
@@ -358,11 +374,9 @@ export class Game {
     return true;
   }
 
-  /** Trailing zero choices are the deterministic defaults of a replay prefix. */
+  /** A preferred reaction may be nonzero after shuffling: never erase a choice. */
   private branchKey(plan: readonly number[]): string {
-    let length = plan.length;
-    while (length > 1 && plan[length - 1] === 0) length--;
-    return plan.slice(0, length).join(',');
+    return plan.join(',');
   }
 
   private branchAlternatives(): number[][] {
@@ -375,7 +389,7 @@ export class Game {
         const plan = this.branchPlan.slice(0, index + 1);
         plan[index] = choice;
         const key = this.branchKey(plan);
-        if (this.seenBranchPlans.has(key) || queued.has(key)) continue;
+        if (this.seenBranchPlans.has(key) || this.observedBranchPrefixes.has(key) || queued.has(key)) continue;
         queued.add(key);
         alternatives.push(plan);
       }
@@ -1364,6 +1378,12 @@ export class Game {
     if (!this.awaitingClear) return false;
     this.awaitingClear = false;
     this.trick = [];
+    if (this.stuckAfterClear) {
+      this.stuckAfterClear = false;
+      if (this.status === 'playing') {
+        this.status = this.tricksNS >= this.problem.target ? 'success' : 'failed';
+      }
+    }
     // Collecting the last trick is what settles the deal.
     this.checkFinished();
     if (this.status === 'playing') this.advance();
@@ -1403,13 +1423,11 @@ export class Game {
       this.leader = NORTH;
     } else if (this.south === 0 && this.north !== 0) {
       if (this.northEntries <= 0) {
-        this.trick = [];
-        this.status = 'failed';
-        this.message = '';
-        return;
+        this.stuckAfterClear = true;
+      } else {
+        this.northEntries -= 1;
+        this.leader = NORTH;
       }
-      this.northEntries -= 1;
-      this.leader = NORTH;
     } else {
       this.leader = SOUTH;
     }

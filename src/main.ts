@@ -663,10 +663,19 @@ async function warmUpRoute(): Promise<void> {
   warmingUp = true;
   render();
   try {
-    await optimalRouteFor(current.instanceId, current.routeVersion);
+    // A branch/restart may change the version while this answer is in flight.
+    // Keep the same deal blocked until its latest position has an answer.
+    while (game === current) {
+      const version = current.routeVersion;
+      await optimalRouteFor(current.instanceId, version);
+      if (current.routeVersion === version) break;
+    }
   } finally {
-    warmingUp = false;
-    render();
+    // An earlier Game's warm-up must not release a newer deal's barrier.
+    if (game === current) {
+      warmingUp = false;
+      render();
+    }
   }
 }
 
@@ -968,10 +977,12 @@ $('branch').addEventListener('click', () => {
     resetTrickAnimation();
     render();
     void refreshRate();
-    void resumeDynamicDefence();
   } else {
     messageEl.textContent = '没有更多分支了。';
   }
+  // nextBranch() invalidates the position version even when no alternative
+  // has been discovered. Replace any now-stale in-flight defensive request.
+  void resumeDynamicDefence();
 });
 dealFormEl.addEventListener('submit', (event) => {
   event.preventDefault();
