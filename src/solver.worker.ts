@@ -17,7 +17,9 @@ import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
 import { ExtractBudgetExceeded, extractConditionalFactors, type ConditionalFactorResult,
   type ExtractInput } from './core/plan-extract';
-import { bestDefensiveObservations, conditionalDefenceChoices, distinctConditionalObservations } from './core/rational-support';
+import { bestDefensiveObservations, conditionalDefenceChoices, distinctConditionalObservations,
+  preferNontrivialDefence } from './core/rational-support';
+import { provenTrivialDefence, type ProofBudget } from './core/triviality';
 import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './core/dd';
 import { defenderEquivalenceClasses, distinctEqualValueObservations } from './core/equivalence';
 import { GameHost } from './core/game-host';
@@ -88,11 +90,13 @@ export interface SolverRegistry {
   };
   rationalSupport(input: RationalSupportInput): { allowed: (Card | null)[][];
     recommended: (Card | null)[]; branches: (Card | null)[];
+    trivial?: (Card | null)[];
     declarerSuccessRate: number; complete: boolean };
 }
 
 export function createSolverRegistry(options: {
   conditionalBudget?: NonNullable<ExtractInput['budget']>;
+  trivialityBudget?: ProofBudget;
 } = {}): SolverRegistry {
   const solvers = new Map<
     number,
@@ -224,6 +228,29 @@ export function createSolverRegistry(options: {
       });
       const start = { leader: input.leader, trick: input.trick, tricksNS: input.tricksNS,
         entries: input.entries, played: input.played, tricks: input.tricks };
+      // Classes/representatives are fixed BEFORE educational priority. A class
+      // is postponed only if EVERY raw member proves over legality-only L.
+      const prioritise = (
+        branches: (Card | null)[], actions: (Card | null)[],
+        global: { cards: (Card | null)[]; declarerSuccessRate: number },
+        choose: (eligible: (Card | null)[]) => typeof global,
+        equivalent: (a: Card | null, b: Card | null) => boolean,
+      ) => {
+        const proved = provenTrivialDefence(entry.payload.layouts,
+          input, actions, options.trivialityBudget).cards;
+        const representative = new Map(actions.map(card => {
+          const rep = branches.find(other => equivalent(card, other));
+          if (rep === undefined) throw new Error('defensive class lacks a representative');
+          return [card, rep] as const;
+        }));
+        const trivial = branches.filter(rep => actions.filter(card => representative.get(card) === rep)
+          .every(card => proved.includes(card)));
+        const ordinary = actions.filter(card => !trivial.includes(representative.get(card)!));
+        const choice = preferNontrivialDefence(global, ordinary.length ? choose(ordinary) : undefined,
+          input.aim ?? 'betray');
+        return { branches, trivial, recommended: [...new Set(choice.cards.map(card => representative.get(card)!))],
+          declarerSuccessRate: choice.declarerSuccessRate };
+      };
       let result: ConditionalFactorResult;
       try {
         result = extractConditionalFactors({ layouts, start, target: entry.payload.target,
@@ -259,25 +286,31 @@ export function createSolverRegistry(options: {
           }
           return { card, success: successes / mass, tricks: tricks / mass };
         });
-        const bestSuccess = input.aim === 'cooperate'
-          ? Math.max(...scores.map((score) => score.success))
-          : Math.min(...scores.map((score) => score.success));
-        const tiedTricks = scores.filter((score) =>
-          Math.abs(score.success - bestSuccess) <= 1e-12).map((score) => score.tricks);
-        const bestTricks = input.aim === 'cooperate'
-          ? Math.max(...tiedTricks) : Math.min(...tiedTricks);
-        const preferred = scores.filter((score) =>
-          Math.abs(score.success - bestSuccess) <= 1e-12 &&
-          Math.abs(score.tricks - bestTricks) <= 1e-12).map((score) => score.card);
+        const choose = (eligible: (Card | null)[]) => {
+          const selected = scores.filter(score => eligible.includes(score.card));
+          const bestSuccess = input.aim === 'cooperate'
+            ? Math.max(...selected.map((score) => score.success))
+            : Math.min(...selected.map((score) => score.success));
+          const tiedTricks = selected.filter((score) =>
+            Math.abs(score.success - bestSuccess) <= 1e-12).map((score) => score.tricks);
+          const bestTricks = input.aim === 'cooperate'
+            ? Math.max(...tiedTricks) : Math.min(...tiedTricks);
+          const preferred = selected.filter((score) =>
+            Math.abs(score.success - bestSuccess) <= 1e-12 &&
+            Math.abs(score.tricks - bestTricks) <= 1e-12).map((score) => score.card);
+          return { cards: preferred, declarerSuccessRate: bestSuccess };
+        };
+        const global = choose(actions);
+        const preferred = global.cards;
         // Without a complete route basis none of the other legal observations
         // has been ruled out. Keep the heuristic first for the initial deal,
         // and expose the others to the branch explorer.
         const liveHands = layouts.map((layout) => layout.hands);
-        return { allowed,
-          recommended: distinctEqualValueObservations(liveHands, seat, preferred, allowed),
-          branches: distinctEqualValueObservations(liveHands, seat,
-            [...preferred, ...actions.filter((card) => !preferred.includes(card))], allowed),
-          declarerSuccessRate: bestSuccess, complete: false };
+        const branches = distinctEqualValueObservations(liveHands, seat,
+          [...preferred, ...actions.filter((card) => !preferred.includes(card))], allowed);
+        return { allowed, ...prioritise(branches, actions, global, choose,
+          (a, b) => distinctEqualValueObservations(liveHands, seat, [a, b], allowed).length === 1),
+          complete: false };
       }
       const positions = new Map(input.possible.map((index, slot) => [index, {
         hands: layouts[slot].hands, ...start, target: entry.payload.target,
@@ -295,13 +328,15 @@ export function createSolverRegistry(options: {
       // only when at least two lower cards could actually merge.
       const xClasses = rationalCards.filter((card) => card !== null && card < 8).length > 1
         ? new Map<Card, Card[]>(this.classes(input.solverId)) : undefined;
-      return { allowed: allowedByLayout,
-        recommended: distinctConditionalObservations(
-          liveHands, profiles, choice.cards, allowedByLayout, seat, xClasses),
-        branches: distinctConditionalObservations(liveHands, profiles,
+      const branches = distinctConditionalObservations(liveHands, profiles,
           [...choice.cards, ...rationalCards.filter((card) => !choice.cards.includes(card))],
-          allowedByLayout, seat, xClasses),
-        declarerSuccessRate: choice.declarerSuccessRate,
+          allowedByLayout, seat, xClasses);
+      return { allowed: allowedByLayout,
+        ...prioritise(branches, rationalCards, choice,
+          eligible => bestDefensiveObservations(input.possible, layouts.map(l => l.weight), choices,
+            result, entry.payload.target, input.aim, eligible),
+          (a, b) => distinctConditionalObservations(liveHands, profiles, [a, b],
+            allowedByLayout, seat, xClasses).length === 1),
         complete: true };
     },
     measure(input) {      const entry = solvers.get(input.solverId);

@@ -27,6 +27,7 @@ export interface SolverRequester {
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
     branches: (Card | null)[];
+    trivial?: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   }>;
@@ -115,6 +116,7 @@ export class ProblemSession {
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
     branches: (Card | null)[];
+    trivial?: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   } | null> {

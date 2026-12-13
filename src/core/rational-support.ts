@@ -218,6 +218,7 @@ export function bestDefensiveObservations(
   profiles: ConditionalBasis,
   target: number,
   aim: 'cooperate' | 'betray' = 'betray',
+  eligible?: readonly DefensiveAction[],
 ): { cards: DefensiveAction[]; declarerSuccessRate: number; declarerTricks: number } {
   const rows = cardRows(profiles, layoutOrder.length);
   if (layoutOrder.length !== weights.length || rows.size === 0) {
@@ -225,6 +226,7 @@ export function bestDefensiveObservations(
   }
   const candidates: { card: DefensiveAction; success: number; tricks: number }[] = [];
   for (const [card, options] of rows) {
+    if (eligible && !eligible.includes(card)) continue;
     const slots = layoutOrder.flatMap((layout, slot) =>
       allowed.get(layout)?.includes(card) ? [slot] : []);
     if (slots.length === 0) continue;
@@ -265,4 +267,17 @@ export function bestDefensiveObservations(
     declarerSuccessRate: bestSuccess,
     declarerTricks: bestTricks,
   };
+}
+
+/** Educational priority may change the numerical preference, but must not
+ * destroy an attainable cooperation / betrayal objective. The returned rate
+ * belongs to the selected tier (not the discarded global optimum). */
+export function preferNontrivialDefence<T extends { cards: DefensiveAction[]; declarerSuccessRate: number }>(
+  global: T, ordinary: T | undefined, aim: 'cooperate' | 'betray',
+): T {
+  if (!ordinary) return global;
+  const feasible = aim === 'cooperate'
+    ? global.declarerSuccessRate <= 1e-12 || ordinary.declarerSuccessRate > 1e-12
+    : global.declarerSuccessRate >= 1 - 1e-12 || ordinary.declarerSuccessRate < 1 - 1e-12;
+  return feasible ? ordinary : global;
 }

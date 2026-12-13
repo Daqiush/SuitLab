@@ -172,6 +172,7 @@ export class SolverClient {
     allowed: (Card | null)[][];
     recommended: (Card | null)[];
     branches: (Card | null)[];
+    trivial?: (Card | null)[];
     declarerSuccessRate: number;
     complete: boolean;
   }> {
@@ -181,6 +182,7 @@ export class SolverClient {
         kind: 'rational',
         resolve: (value) => resolve(value as { allowed: (Card | null)[][];
           recommended: (Card | null)[]; branches: (Card | null)[];
+          trivial?: (Card | null)[];
           declarerSuccessRate: number; complete: boolean }),
         reject,
         timer: null,
@@ -270,7 +272,7 @@ export class SolverClient {
         return;
       case 'rational-support':
         entry.resolve({ allowed: response.allowed, recommended: response.recommended,
-          branches: response.branches,
+          branches: response.branches, trivial: response.trivial,
           declarerSuccessRate: response.declarerSuccessRate, complete: response.complete });
         return;
       case 'defender-classes':

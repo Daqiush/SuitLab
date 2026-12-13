@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright
 sys.stdout.reconfigure(encoding="utf-8")
 OUT = Path("reports/browser-flows")
 OUT.mkdir(parents=True, exist_ok=True)
+BASE_URL = 'http://127.0.0.1:5199'
 
 AUDIT = """(() => {
   const Native = window.Worker;
@@ -77,7 +78,7 @@ class Flow:
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.on("dialog", lambda dialog: (self.errors.append(dialog.message), dialog.dismiss()))
         self.page.add_init_script(AUDIT)
-        self.page.goto("http://127.0.0.1:5199/?timing=1&" + query)
+        self.page.goto(BASE_URL + "/?timing=1&" + query)
         self.page.wait_for_load_state("networkidle")
         self.page.wait_for_function("""() => document.querySelector('#north .legal, #south .legal') &&
           !document.querySelector('#message').textContent.includes('预热') &&
@@ -169,10 +170,43 @@ def run_case(browser, name):
         "rapid-branch": 'n=AT98&s=K432&entries=inf&target=4&leader=s',
         "rapid-restart": 'n=AT98&s=K432&entries=inf&target=4&leader=s',
         "zero-stuck": 'n=AQJT987&s=65&entries=0&target=6&leader=n',
+        "trivial-king": 'n=AQJT987&s=65&entries=0&target=7&leader=s',
+        "trivial-queen": 'n=AKJT9&s=8765&entries=0&target=5&leader=n',
     }
     flow = Flow(browser, name, queries[name])
     try:
-        if name == 'normal':
+        if name == 'trivial-king':
+            prefixes = []
+            for attempt in range(6):
+                state = flow.play('south', 3)
+                prefixes.append(state['trick']['west'])
+                replies = flow.page.evaluate("window.__solverAudit.filter(e => e.direction==='received' && e.data.type==='rational-support').map(e => e.data)")
+                assert 11 in replies[-1]['trivial'] and 11 in replies[-1]['branches'], replies[-1]
+                if attempt == 0:
+                    assert prefixes[-1] != 'K', prefixes
+                if prefixes[-1] == 'K':
+                    flow.finish('达标')
+                    break
+                # Discover only this node's alternatives. Finishing each early
+                # branch would intentionally queue many deeper ordinary choices
+                # that must ALSO precede the deferred root K.
+                flow.page.locator('#branch').click()
+                flow.phase()
+            else:
+                raise AssertionError(('postponed K became unreachable', prefixes))
+            flow.details['west_prefixes'] = prefixes
+            # Undo/replay a decision on the late mechanical branch, too.
+            flow.page.locator('#undo-card').click()
+            flow.phase()
+            flow.finish('达标')
+        elif name == 'trivial-queen':
+            state = flow.play('north', 12)
+            reply = flow.page.evaluate("window.__solverAudit.filter(e => e.direction==='received' && e.data.type==='rational-support').at(-1).data")
+            assert 10 in reply['trivial'] and None in reply['trivial'], reply
+            assert 10 in reply['branches'] and None in reply['branches'], reply
+            assert state['trick']['east'] not in ('Q', 'PASS'), state
+            flow.finish('达标', keep_rate=True)
+        elif name == 'normal':
             flow.play('south', 11)  # a different tied-optimal opening, South K
             final = flow.finish('达标', keep_rate=True)
             original_actions = list(flow.actions)
@@ -309,10 +343,13 @@ def run_case(browser, name):
 
 
 def main():
+    global BASE_URL
     parser = argparse.ArgumentParser()
-    cases_all = ['normal', 'early-target', 'mistake', 'finite', 'zero', 'branches', 'rapid', 'rapid-branch', 'rapid-restart', 'zero-stuck']
+    cases_all = ['normal', 'early-target', 'mistake', 'finite', 'zero', 'branches', 'rapid', 'rapid-branch', 'rapid-restart', 'zero-stuck', 'trivial-king', 'trivial-queen']
     parser.add_argument('--case', nargs='+', choices=[*cases_all, 'all'], default=['all'])
+    parser.add_argument('--port', type=int, default=5199)
     args = parser.parse_args()
+    BASE_URL = f'http://127.0.0.1:{args.port}'
     cases = cases_all if 'all' in args.case else args.case
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)

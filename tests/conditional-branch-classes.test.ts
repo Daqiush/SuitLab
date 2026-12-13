@@ -77,7 +77,8 @@ describe('defensive branches use the conditional result table', () => {
     expect(game.currentSeat).toBe(EAST);
     const east = answer();
     expect(east.complete).toBe(true);
-    expect(east.recommended).toEqual([8]); // T remains its own observation
+    expect(east.trivial).toContain(8); // Dropping T makes this continuation mechanical.
+    expect(east.recommended).not.toContain(8); // Keep it, but explore it later.
     expect(new Set(east.branches)).toEqual(new Set([0, 6, 8, null]));
     const input = game.rationalInput();
     const weights = layoutWeights(problem.north, problem.south, problem.layouts);
@@ -95,7 +96,9 @@ describe('defensive branches use the conditional result table', () => {
       live.map(({ hands }) => hands), table.conditionalProfiles!, [0, 2, 6, 8],
       undefined, EAST, new Map(registry.classes(solverId)),
     )).toEqual([0, 6, 8]); // 2/4 same; 8/T different.
-    expect(game.applySuggestedDefence(east)).toBe(true);
+    // Explicitly replay the T branch to continue checking its unchanged
+    // conditional equivalence classes; it is no longer the default reaction.
+    expect(game.applySuggestedDefence({ ...east, recommended: [8] })).toBe(true);
     expect(game.eastPlayed).toBe(hand('T'));
     expect(game.branchChoices).toEqual([4]);
     game.clearTrick();
@@ -138,19 +141,19 @@ describe('defensive branches use the conditional result table', () => {
     expect(game.branchChoices).toEqual([2]);
   });
 
-  it('replays a rational East reaction from another layout after the initial T', () => {
+  it('replays another rational East reaction from a different class', () => {
     const { game, answer, observe } = setup();
     game.play(false, 3);
     observe(11);
     game.play(true, 12);
     expect(game.applySuggestedDefence(answer())).toBe(true);
-    expect(game.eastPlayed).toBe(hand('T'));
+    const initial = game.eastPlayed;
     expect(game.nextBranch()).toBe(true);
     game.play(false, 3);
     observe(11);
     game.play(true, 12);
     expect(game.applySuggestedDefence(answer())).toBe(true);
-    expect(game.eastPlayed).not.toBe(hand('T'));
+    expect(game.eastPlayed).not.toBe(initial);
   });
 
   it('starts with the heuristic card but leaves every legal unproven response explorable', () => {

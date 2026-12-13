@@ -110,6 +110,8 @@ export type SolverResponse =
   | { type: 'rational-support'; requestId: number; allowed: (Card | null)[][];
       /** Best actions for the current defence aim. */
       recommended: (Card | null)[]; branches: (Card | null)[];
+      /** Existing observation classes with legality-only mechanical certificates. */
+      trivial?: (Card | null)[];
       /** All distinct rational observations; all legal ones on budget fallback. */
       declarerSuccessRate: number; complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }

@@ -103,6 +103,7 @@ interface GameSnapshot {
   ledger: number | null;
   branchPlan: number[];
   branchChoices: number[];
+  postponedChoices: number[][];
   tieCursor: number;
 }
 
@@ -200,8 +201,11 @@ export class Game {
    */
   branchPlan: number[] = [];
   branchChoices: number[] = [];
+  /** Indices in the ORIGINAL node shuffle; classification never renumbers it. */
+  private postponedChoices: number[][] = [];
   /** Unvisited alternatives discovered on already played public paths. */
   private pendingBranchPlans: number[][] = [];
+  private postponedBranchPlans = new Set<string>();
   private seenBranchPlans = new Set<string>();
   private observedBranchPrefixes = new Set<string>();
   private branchRng: () => number;
@@ -261,6 +265,7 @@ export class Game {
     this.measuredRate = null;
     this.branchPlan = [...plan];
     this.branchChoices = [];
+    this.postponedChoices = [];
     this.tieCursor = 0;
     this.history = [];
     this.randomiseTies = plan.length === 0 && Game.randomiseTiesByDefault;
@@ -300,6 +305,7 @@ export class Game {
       ledger: this.ledger,
       branchPlan: [...this.branchPlan],
       branchChoices: [...this.branchChoices],
+      postponedChoices: this.postponedChoices.map(choices => [...choices]),
       tieCursor: this.tieCursor,
     };
   }
@@ -332,6 +338,7 @@ export class Game {
     this.bestRateCache = null;
     this.branchPlan = [...snapshot.branchPlan];
     this.branchChoices = [...snapshot.branchChoices];
+    this.postponedChoices = snapshot.postponedChoices.map(choices => [...choices]);
     this.tieCursor = snapshot.tieCursor;
   }
 
@@ -355,18 +362,24 @@ export class Game {
     );
     for (const plan of this.branchAlternatives()) {
       this.pendingBranchPlans.push(plan);
-      this.seenBranchPlans.add(this.branchKey(plan));
+      const key = this.branchKey(plan);
+      this.seenBranchPlans.add(key);
+      const node = plan.length - 1;
+      if (this.postponedChoices[node]?.includes(plan[node])) this.postponedBranchPlans.add(key);
     }
     if (this.pendingBranchPlans.length === 0) return false;
     let earliest = Infinity;
+    let tier = Infinity;
     const candidates: number[] = [];
     for (let i = 0; i < this.pendingBranchPlans.length; i++) {
       const length = this.pendingBranchPlans[i].length;
-      if (length < earliest) {
+      const priority = Number(this.postponedBranchPlans.has(this.branchKey(this.pendingBranchPlans[i])));
+      if (priority < tier || (priority === tier && length < earliest)) {
+        tier = priority;
         earliest = length;
         candidates.length = 0;
       }
-      if (length === earliest) candidates.push(i);
+      if (priority === tier && length === earliest) candidates.push(i);
     }
     const index = candidates[Math.floor(this.branchRng() * candidates.length)];
     const [plan] = this.pendingBranchPlans.splice(index, 1);
@@ -397,7 +410,7 @@ export class Game {
     return alternatives;
   }
 
-  private pickTie<T>(options: T[], preferred?: readonly T[]): T {
+  private pickTie<T>(options: T[], preferred?: readonly T[], postponed: readonly T[] = []): T {
     if (options.length === 0) throw new Error('no tie options');
     const index = this.tieCursor++;
     // Shuffle alternatives deterministically per node. When some rational
@@ -417,11 +430,17 @@ export class Game {
     }
 
     this.branchChoices[index] = shuffled.length;
+    // Keep this exact option order for saved numerical replay plans, even if
+    // a previously unproved class gets a certificate on a later request.
+    this.postponedChoices[index] = shuffled.flatMap((item, slot) => postponed.includes(item) ? [slot] : []);
     let choice = this.branchPlan[index];
     if (choice === undefined || choice < 0 || choice >= shuffled.length) {
-      const preferredIndices = preferred === undefined ? [] : shuffled.flatMap(
+      let preferredIndices = preferred === undefined ? [] : shuffled.flatMap(
         (item, slot) => preferred.includes(item) ? [slot] : [],
       );
+      if (preferredIndices.length === 0) preferredIndices = shuffled.map((_, slot) => slot);
+      const ordinary = preferredIndices.filter(slot => !this.postponedChoices[index].includes(slot));
+      if (ordinary.length > 0) preferredIndices = ordinary;
       choice = preferredIndices.length > 0
         ? preferredIndices[this.randomiseTies
           ? Math.floor(Math.random() * preferredIndices.length) : 0]
@@ -871,6 +890,7 @@ export class Game {
     allowed: DefensiveAction[][];
     recommended: DefensiveAction[];
     branches?: DefensiveAction[];
+    trivial?: DefensiveAction[];
     declarerSuccessRate: number;
     complete: boolean;
   }): boolean {
@@ -899,8 +919,11 @@ export class Game {
     if (answer.recommended.some((card) => !branches.includes(card))) {
       throw new Error('worker omitted a preferred defensive branch');
     }
+    if (answer.trivial?.some(card => !branches.includes(card))) {
+      throw new Error('worker postponed an unknown defensive branch');
+    }
     const card = branches.length > 0
-      ? this.pickTie(branches, answer.recommended)
+      ? this.pickTie(branches, answer.recommended, answer.trivial)
       : this.choiceForDefence().card;
     const applied = this.applyDefensiveObservation({ ...answer, card });
     if (applied && answer.complete && this.status === 'playing' &&
