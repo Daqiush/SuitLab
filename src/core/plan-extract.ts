@@ -57,6 +57,11 @@ export interface ExtractInput {
    * deliberately reject playback because their public-history keys may differ.
    */
   conditionalFrontier?: boolean;
+  /** Keep final trick counts for every non-dominated root route (table rows). */
+  trickFrontier?: boolean;
+  /** Numeric table search only: observations within each defender rank run
+   * are indistinguishable. Never supplies a replayable physical-card route. */
+  tableRankRuns?: readonly (readonly Card[])[];
   /** Optional hard limits for an experimental full conditional frontier. */
   budget?: { maxMemoStates: number; maxWitnessNodes: number; maxMillis: number };
 }
@@ -103,6 +108,8 @@ export interface ExtractResult {
   frontiers?: Map<string, Int8Array[]>;
   /** Only with `conditionalFrontier`: card-major values, -1 when card is illegal in a layout. */
   conditionalProfiles?: { cards: (Card | null)[]; outcomes: Int8Array; plan: Plan }[];
+  /** Root result rows, only when trickFrontier is requested. */
+  outcomeFrontier?: Int8Array[];
 }
 
 interface Node {
@@ -247,14 +254,17 @@ function prune(entries: Entry[], useProfile = false, checkBudget?: () => void): 
   return kept;
 }
 
-function play(node: Node, seat: Seat, card: Card | null): Node {
+function play(node: Node, seat: Seat, card: Card | null,
+  runs?: readonly (readonly Card[])[]): Node {
+  const run = card === null ? undefined : runs?.find((r) => r.includes(card));
   const hands = node.hands.map((h) => {
     if (h === null) return null;
     // A void discard is only possible where this seat really is out of cards.
     if (card === null) return h[seat] === 0 ? [...h] : null;
-    if ((h[seat] & (1 << card)) === 0) return null; // this layout never had it
+    const held = run ? run.find((c) => (h[seat] & (1 << c)) !== 0) : card;
+    if (held === undefined || (h[seat] & (1 << held)) === 0) return null;
     const copy = [...h];
-    copy[seat] &= ~(1 << card);
+    copy[seat] &= ~(1 << held);
     return copy;
   });
   return {
@@ -266,15 +276,21 @@ function play(node: Node, seat: Seat, card: Card | null): Node {
 }
 
 export function extractPlan(input: ExtractInput): ExtractResult {
+  if (input.tableRankRuns && (!input.trickFrontier || !input.coarseMemo || input.conditionalFrontier)) {
+    throw new Error('table rank runs require coarse numeric trick-frontier search');
+  }
   if (input.conditionalFrontier &&
       isDeclarer(seatAt(input.start.leader, input.start.trick.length))) {
     throw new Error('conditional profiles require a defensive root');
   }
   const n = input.layouts.length;
+  const tableCard = (card: Card): Card =>
+    input.tableRankRuns?.find((run) => run.includes(card))?.at(-1) ?? card;
   // The worker uses only (card, layout) numbers in this mode. A coarse memo
   // cannot supply replayable public-history keys, so retaining witnesses here
   // only wastes memory; the search work counter still enforces its budget.
-  const valuesOnly = input.conditionalFrontier === true && input.coarseMemo === true;
+  const countTricks = input.conditionalFrontier === true || input.trickFrontier === true;
+  const valuesOnly = countTricks && input.coarseMemo === true;
   const memo = new Map<string, Entry[]>();
   let routeTables = 0;
   const startedAt = Date.now();
@@ -293,7 +309,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   const terminal = (node: Node, finalTricks: number): Entry[] => {
     const outcomes = new Int8Array(n).fill(-1);
     for (const i of aliveLayouts(node)) {
-      outcomes[i] = input.conditionalFrontier ? finalTricks : Number(finalTricks >= input.target);
+      outcomes[i] = countTricks ? finalTricks : Number(finalTricks >= input.target);
     }
     return [{ outcomes, witness: LEAF }];
   };
@@ -368,14 +384,14 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       let anyVoid = false;
       for (const i of aliveLayouts(node)) {
         const h = node.hands[i]!;
-        for (const c of cardsOf(h[seat])) cards.add(c);
+        for (const c of cardsOf(h[seat])) cards.add(tableCard(c));
         if (h[seat] === 0) anyVoid = true;
       }
       const options: (Card | null)[] = [...cards];
       if (anyVoid) options.push(null);
       if (rootProfile) rootCards = [...options];
 
-      const perCard = options.map((card) => solve(play(node, seat, card)));
+      const perCard = options.map((card) => solve(play(node, seat, card, input.tableRankRuns)));
       let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), witness: LEAF,
         profile: rootProfile ? new Int8Array(0) : undefined }];
       for (const childEntries of perCard) {
@@ -434,7 +450,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   for (const entry of frontier) {
     let score = 0;
     for (let i = 0; i < n; i++) {
-      if (entry.outcomes[i] >= (input.conditionalFrontier ? input.target : 1)) {
+      if (entry.outcomes[i] >= (countTricks ? input.target : 1)) {
         score += input.layouts[i].weight;
       }
     }
@@ -476,12 +492,14 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   return {
     plan,
     score: bestScore,
-    reached: Array.from(best.outcomes, (o) => o >= (input.conditionalFrontier ? input.target : 1)),
+    reached: Array.from(best.outcomes, (o) => o >= (countTricks ? input.target : 1)),
     frontierSize: frontier.length,
     memoSize: memo.size,
     routeTables,
     routeSize: route.size,
     frontiers,
+    outcomeFrontier: input.trickFrontier
+      ? frontier.map((entry) => Int8Array.from(entry.outcomes)) : undefined,
     conditionalProfiles: input.conditionalFrontier
       ? frontier.map((entry) => ({
           cards: [...rootCards],

@@ -8,7 +8,7 @@ import { createSolverRegistry } from '../src/solver.worker';
 
 /**
  * The grouping is taken from SuitPlay's West-East table:
- *   AKT83|52  renders "QJ9 - xxx", "QJx - 9xx", ...  -> QJ / 9 / 764
+ *   AKT83|52  renders "QJ9 - xxx", "QJx - 9xx", ...  -> Q / J / 9 / 764
  *   KT83|AJ74 renders "Qxxxx -", "Qxxx - x", ...      -> Q / 9652
  */
 function classesFor(northText: string, southText: string, targets: number[]) {
