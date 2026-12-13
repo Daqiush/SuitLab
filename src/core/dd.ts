@@ -68,9 +68,22 @@ export function isNorthSouthSeat(seat: Seat): boolean {
 export class DoubleDummySolver {
   private memo = new Map<string, number>();
   private readonly maxNorthEntries: number;
+  private work = 0;
+  private keyUnits = 0;
 
-  constructor(maxNorthEntries = 3) {
+  constructor(maxNorthEntries = 3, private readonly checkBudget?: () => void) {
     this.maxNorthEntries = maxNorthEntries;
+  }
+
+  get memoSize(): number { return this.memo.size; }
+  get workItems(): number { return this.work; }
+  get memoKeyUnits(): number { return this.keyUnits; }
+
+  /** Exact scalar value when a caller does not need the list of tied cards.
+   * Unlike solve(), this caches the root too and avoids collecting bestCards. */
+  solveValue(input: SolveInput): number {
+    return this.value(input.hands, input.leader, input.trick ?? [],
+      Math.min(input.northEntries ?? 0, this.maxNorthEntries));
   }
 
   solve(input: SolveInput): SolveResult {
@@ -140,6 +153,8 @@ export class DoubleDummySolver {
     entries: number,
     allowSwitch = true,
   ): number {
+    this.work += 1;
+    if ((this.work & 255) === 0) this.checkBudget?.();
     if (trick.length === 4) return this.finishTrick(hands, leader, trick, entries);
 
     // The suit is played until both North and South are out of cards.
@@ -180,10 +195,14 @@ export class DoubleDummySolver {
         nextHands[seat] &= ~(1 << card);
         const v = this.value(nextHands, leader, [...trick, card], entries);
         if (maximizing ? v > best : v < best) best = v;
+        // Zero is the exact lower bound on future NS tricks. A minimizing
+        // defender cannot improve it; solve() still checks all root cards.
+        if (!maximizing && best === 0) break;
       }
     }
 
     this.memo.set(key, best);
+    this.keyUnits += key.length;
     return best;
   }
 

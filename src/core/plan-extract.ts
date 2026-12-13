@@ -11,8 +11,8 @@
  * a full `Map` at every step is what produced ~2.9M tables per extraction.
  */
 
-import { cardsOf, type Card } from './cards';
-import { NORTH, SOUTH, type Seat } from './dd';
+import { cardsOf, countOf, type Card } from './cards';
+import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './dd';
 import { nextLead, resolveTrick } from './rules';
 import type { Plan } from './route-value';
 
@@ -67,6 +67,15 @@ export interface ExtractInput {
   /** Optional diagnostic sink; never changes the search or its frontier. */
   onPrune?: (sample: { candidates: number; unique: number; dimensions: number;
     kept?: number; comparisons?: number }) => void;
+  /** Numeric factor search: share known hands and played masks across layouts.
+   * false retains the original per-layout representation for differential checks. */
+  sharedLayoutState?: boolean;
+  /** Numeric factor search: reuse future-trick values across different past scores. */
+  relativeTricks?: boolean;
+  /** Numeric factor search: follow forced void discards without memoising them. */
+  collapseForcedPasses?: boolean;
+  /** Numeric factor search: exact fully-known short endgames only. */
+  singleLayoutEndgame?: boolean;
 }
 
 export class ExtractBudgetExceeded extends Error {
@@ -125,8 +134,11 @@ export interface ConditionalFactors {
 }
 
 export interface ConditionalFactorResult extends ConditionalFactors {
+  /** Includes the scalar fully-known endgame cache and work, when used. */
   memoSize: number;
   routeTables: number;
+  /** Total UTF-16 units of retained memo keys; a key-size metric, not heap bytes. */
+  memoKeyUnits: number;
 }
 
 interface Node {
@@ -137,6 +149,10 @@ interface Node {
   entries: number;
   played: number[];
   tricks: { leader: Seat; cards: (Card | null)[] }[];
+  /** In numeric physical-card search, hands stays the immutable starting deal.
+   * All future remaining hands are determined by this shared public state. */
+  shared?: { belief: number[]; beliefKey: string; north: number; south: number;
+    westPlayed: number; eastPlayed: number };
 }
 
 const isDeclarer = (seat: Seat): boolean => seat === NORTH || seat === SOUTH;
@@ -183,8 +199,29 @@ export function coarseStateKeyOf(
   return `${mask}#${leader}|${cards}|${tricksNS}|${entries}`;
 }
 
-function stateKey(node: Node): string {
-  return coarseStateKeyOf(node.hands, node.leader, node.trick, node.tricksNS, node.entries);
+function stateKey(node: Node, relativeScore = false): string {
+  const score = relativeScore ? 0 : node.tricksNS;
+  if (node.shared) {
+    const s = node.shared;
+    const trick = node.trick.map((c) => c === null ? 'x' : c.toString(36)).join(',');
+    return `${s.beliefKey}#${s.north}|${s.south}|${s.westPlayed}|${s.eastPlayed}|` +
+      `${node.leader}|${trick}|${score}|${node.entries}`;
+  }
+  return coarseStateKeyOf(node.hands, node.leader, node.trick, score, node.entries);
+}
+
+function handAt(node: Node, seat: Seat, index: number): number {
+  const s = node.shared;
+  if (!s) return node.hands[index]![seat];
+  if (seat === NORTH) return s.north;
+  if (seat === SOUTH) return s.south;
+  return node.hands[index]![seat] & ~(seat === WEST ? s.westPlayed : s.eastPlayed);
+}
+
+function firstAlive(node: Node): number | undefined {
+  if (node.shared) return node.shared.belief[0];
+  const index = node.hands.findIndex((h) => h !== null);
+  return index < 0 ? undefined : index;
 }
 
 function viewKey(node: Node): string {
@@ -202,6 +239,7 @@ function viewKey(node: Node): string {
 }
 
 function aliveLayouts(node: Node): number[] {
+  if (node.shared) return node.shared.belief;
   const out: number[] = [];
   node.hands.forEach((h, i) => {
     if (h !== null) out.push(i);
@@ -288,6 +326,23 @@ function prune(entries: Entry[], useProfile = false, checkBudget?: () => void,
 
 function play(node: Node, seat: Seat, card: Card | null,
   runs?: readonly (readonly Card[])[]): Node {
+  if (node.shared) {
+    const s = node.shared;
+    const legal = (index: number) => card === null
+      ? handAt(node, seat, index) === 0 : (handAt(node, seat, index) & (1 << card)) !== 0;
+    const belief = isDeclarer(seat)
+      ? (s.belief.length && legal(s.belief[0]) ? s.belief : [])
+      : s.belief.filter(legal);
+    const shared = { ...s, belief,
+      beliefKey: belief.length === s.belief.length ? s.beliefKey : belief.join(',') };
+    if (card !== null) {
+      if (seat === NORTH) shared.north &= ~(1 << card);
+      else if (seat === SOUTH) shared.south &= ~(1 << card);
+      else if (seat === WEST) shared.westPlayed |= 1 << card;
+      else shared.eastPlayed |= 1 << card;
+    }
+    return { ...node, shared, trick: [...node.trick, card] };
+  }
   const run = card === null ? undefined : runs?.find((r) => r.includes(card));
   const hands = node.hands.map((h) => {
     if (h === null) return null;
@@ -335,17 +390,25 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
   const countTricks = input.conditionalFrontier === true || input.trickFrontier === true;
   const valuesOnly = countTricks && input.coarseMemo === true;
   const memo = new Map<string, Entry[]>();
+  const relativeScores = new Map<string, number>();
+  const relativeScore = factoredRoot && input.relativeTricks !== false;
+  let endgameSolver: DoubleDummySolver | null = null;
+  let memoKeyUnits = 0;
   let routeTables = 0;
   const startedAt = Date.now();
   const checkBudget = (): void => {
     const budget = input.budget;
     if (!budget) return;
-    const reason = memo.size >= budget.maxMemoStates ? 'memo'
-      : routeTables >= budget.maxWitnessNodes ? 'work'
+    const states = memo.size + (endgameSolver?.memoSize ?? 0);
+    const work = routeTables + (endgameSolver?.workItems ?? 0);
+    const reason = states >= budget.maxMemoStates ? 'memo'
+      : work >= budget.maxWitnessNodes ? 'work'
       : Date.now() - startedAt >= budget.maxMillis ? 'time' : null;
-    if (reason) throw new ExtractBudgetExceeded(reason, memo.size,
-      routeTables, Date.now() - startedAt);
+    if (reason) throw new ExtractBudgetExceeded(reason, states, work, Date.now() - startedAt);
   };
+  if (factoredRoot && input.singleLayoutEndgame !== false) {
+    endgameSolver = new DoubleDummySolver(Infinity, checkBudget);
+  }
   let startNode: Node;
   let rootCards: (Card | null)[] = [];
   let factors: ConditionalFactors['factors'] = [];
@@ -363,30 +426,58 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
     if (node.trick.length === 4) {
       const resolved = resolveTrick(node.leader, node.trick)!;
       const tricksNS = node.tricksNS + (resolved.nsTrick ? 1 : 0);
-      const alive = node.hands.find((h) => h !== null)!;
-      const lead = nextLead(resolved.winner, alive[NORTH], alive[SOUTH], node.entries);
-      const tricks = [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
+      const index = firstAlive(node)!;
+      const lead = nextLead(resolved.winner, handAt(node, NORTH, index), handAt(node, SOUTH, index), node.entries);
+      const tricks = node.shared ? node.tricks
+        : [...node.tricks, { leader: node.leader, cards: [...node.trick] }];
       if (lead.stuck) return terminal(node, tricksNS);
       return solve({ ...node, leader: lead.leader, entries: lead.entries, trick: [], tricksNS, tricks });
     }
 
-    const alive = node.hands.find((h) => h !== null);
+    const index = firstAlive(node);
     // Only settle once the trick is over: with cards still to come in this
     // trick, a side that has run out has not finished playing it yet.
-    if (!alive || (node.trick.length === 0 && alive[NORTH] === 0 && alive[SOUTH] === 0)) {
+    if (index === undefined || (node.trick.length === 0 &&
+        handAt(node, NORTH, index) === 0 && handAt(node, SOUTH, index) === 0)) {
       return terminal(node, node.tricksNS);
     }
 
-    const key = input.coarseMemo ? stateKey(node) : viewKey(node);
-    const cached = memo.get(key);
-    if (cached) return cached;
-
     const seat = seatAt(node.leader, node.trick.length);
+    // Only a genuinely singleton belief is fully known. With South void no
+    // optional South-to-North transfer is possible, so the DD and frontier
+    // entry models agree. Restrict to short endings to keep each call bounded.
+    if (endgameSolver && node !== startNode && handAt(node, SOUTH, index) === 0 &&
+        countOf(handAt(node, NORTH, index)) <= 4 && aliveLayouts(node).length === 1) {
+      const hands = [SOUTH, WEST, NORTH, EAST].map((seat) =>
+        handAt(node, seat as Seat, index)) as Hands;
+      const tricks = endgameSolver.solveValue({ hands, leader: node.leader,
+        trick: node.trick, northEntries: node.entries });
+      checkBudget();
+      return terminal(node, node.tricksNS + tricks);
+    }
+    const collapsePass = factoredRoot && input.collapseForcedPasses !== false;
+    if (collapsePass && node !== startNode && node.trick.length !== 0 &&
+        isDeclarer(seat) && handAt(node, seat, index) === 0) {
+      return solve(play(node, seat, null));
+    }
+
+    const key = input.coarseMemo ? stateKey(node, relativeScore) : viewKey(node);
+    const cached = memo.get(key);
+    if (cached) {
+      const delta = relativeScore ? node.tricksNS - (relativeScores.get(key) ?? 0) : 0;
+      if (delta === 0) return cached;
+      // A state fixes future possibilities; the past score is a common offset
+      // on every active layout. Keep the first memo score to avoid copying on
+      // same-score hits, and never shift inactive (-1) slots.
+      return cached.map((entry) => ({ witness: LEAF,
+        outcomes: entry.outcomes.map((v) => v < 0 ? -1 : v + delta) }));
+    }
+
     let result: Entry[];
 
     if (isDeclarer(seat)) {
       const lead = node.trick.length === 0;
-      const hand = alive[seat];
+      const hand = handAt(node, seat, index);
       if (!lead && hand === 0) {
         // A void declarer discards automatically; it is not a choice to record.
         result = solve(play(node, seat, null));
@@ -395,12 +486,12 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
         for (const card of cardsOf(hand)) {
           actions.push({ fromNorth: seat === NORTH, card });
         }
-        if (lead && seat === NORTH && alive[SOUTH] !== 0) {
+        if (lead && seat === NORTH && handAt(node, SOUTH, index) !== 0) {
           // North on lead may hand over to South for free.
-          for (const card of cardsOf(alive[SOUTH])) actions.push({ fromNorth: false, card });
+          for (const card of cardsOf(handAt(node, SOUTH, index))) actions.push({ fromNorth: false, card });
         }
-        if (lead && seat === SOUTH && node.entries > 0 && alive[NORTH] !== 0) {
-          for (const card of cardsOf(alive[NORTH])) actions.push({ fromNorth: true, card });
+        if (lead && seat === SOUTH && node.entries > 0 && handAt(node, NORTH, index) !== 0) {
+          for (const card of cardsOf(handAt(node, NORTH, index))) actions.push({ fromNorth: true, card });
         }
 
         const all: Entry[] = [];
@@ -427,13 +518,17 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
       const cards = new Set<Card>();
       let anyVoid = false;
       for (const i of aliveLayouts(node)) {
-        const h = node.hands[i]!;
-        for (const c of cardsOf(h[seat])) cards.add(tableCard(c));
-        if (h[seat] === 0) anyVoid = true;
+        const hand = handAt(node, seat, i);
+        for (const c of cardsOf(hand)) cards.add(tableCard(c));
+        if (hand === 0) anyVoid = true;
       }
       const options: (Card | null)[] = [...cards];
       if (anyVoid) options.push(null);
       if (rootProfile) rootCards = [...options];
+
+      if (collapsePass && !rootProfile && options.length === 1 && options[0] === null) {
+        return solve(play(node, seat, null));
+      }
 
       const perCard = options.map((card) => solve(play(node, seat, card, input.tableRankRuns)));
       if (rootProfile && factoredRoot) {
@@ -482,6 +577,8 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
     }
 
     memo.set(key, result);
+    if (relativeScore && node.tricksNS !== 0) relativeScores.set(key, node.tricksNS);
+    memoKeyUnits += key.length;
     return result;
   };
 
@@ -494,9 +591,19 @@ function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResul
     played: [...input.start.played],
     tricks: input.start.tricks.map((t) => ({ leader: t.leader, cards: [...t.cards] })),
   };
+  const first = input.layouts[0]?.hands;
+  if (factoredRoot && input.sharedLayoutState !== false && !input.tableRankRuns && first &&
+      input.layouts.every((l) => l.hands[NORTH] === first[NORTH] && l.hands[SOUTH] === first[SOUTH])) {
+    const belief = input.layouts.map((_, i) => i);
+    startNode.shared = { belief, beliefKey: belief.join(','),
+      north: first[NORTH], south: first[SOUTH], westPlayed: 0, eastPlayed: 0 };
+  }
 
   const frontier = solve(startNode);
-  if (factoredRoot) return { factors, memoSize: memo.size, routeTables };
+  if (factoredRoot) return { factors,
+    memoSize: memo.size + (endgameSolver?.memoSize ?? 0),
+    routeTables: routeTables + (endgameSolver?.workItems ?? 0),
+    memoKeyUnits: memoKeyUnits + (endgameSolver?.memoKeyUnits ?? 0) };
   let best = frontier[0];
   let bestScore = -Infinity;
   for (const entry of frontier) {

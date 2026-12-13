@@ -113,4 +113,19 @@ describe('rational-support worker at a defensive decision', () => {
     expect(result.allowed.reduce((sum, cards) => sum + cards.length, 0)).toBe(184);
     expect(new Set(result.branches)).toEqual(new Set([7, 1, 12, null]));
   }, 30_000);
+
+  it('returns complete rational choices for all 128 AKT83|5 distributions within the production work caps', () => {
+    const problem = problemFromHands(hand('AKT83'), hand('5'), Infinity, SOUTH, 4)!;
+    const registry = createSolverRegistry({ conditionalBudget:
+      { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 25_000 } });
+    const solverId = registry.store(problem.line!, problemToPayload(problem));
+    const result = registry.rationalSupport({ solverId,
+      possible: problem.layouts.map((_, i) => i), north: hand('AKT83'), south: 0,
+      westPlayed: 0, eastPlayed: 0, leader: SOUTH, trick: [3], tricksNS: 0,
+      entries: Infinity, played: [3], tricks: [], aim: 'cooperate' });
+    expect(result.complete).toBe(true);
+    expect(result.allowed).toHaveLength(128);
+    expect(result.allowed.reduce((sum, cards) => sum + cards.length, 0)).toBe(340);
+    expect(result.recommended).toEqual([9, 10]);
+  }, 40_000);
 });
