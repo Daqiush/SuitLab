@@ -33,6 +33,14 @@ const text = (cards: number[]): string => cards.map((card) => handText(1 << card
 
 describe('defender equivalence (SuitPlay grouping)', () => {
   it(
+    'keeps T named in AQJ763|95 even when the current best-result row merges it with small cards',
+    () => {
+      const classes = classesFor('AQJ763', '95', [6]);
+      expect(text(classOf(classes, 8 as Card))).toBe('T');
+    },
+    300_000,
+  );
+  it(
     'groups the small cards of AKT83|52 as xxx but keeps the nine',
     () => {
       const classes = classesFor('AKT83', '52', [3, 4, 5]);
@@ -41,8 +49,8 @@ describe('defender equivalence (SuitPlay grouping)', () => {
       expect(text(classOf(classes, 4 as Card))).toBe('764'); // the six
       expect(text(classOf(classes, 2 as Card))).toBe('764'); // the four
       expect(text(classOf(classes, 7 as Card))).toBe('9'); // the nine stands alone
-      expect(text(classOf(classes, 10 as Card))).toBe('QJ'); // the queen and jack
-      expect(text(classOf(classes, 9 as Card))).toBe('QJ');
+      expect(text(classOf(classes, 10 as Card))).toBe('Q');
+      expect(text(classOf(classes, 9 as Card))).toBe('J');
       expect(classes.get(12 as Card)).toBeUndefined(); // the king is not a defender card
     },
     300_000,

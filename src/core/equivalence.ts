@@ -1,18 +1,16 @@
 /**
  * Defender ownership-swap grouping, as observed in SuitPlay's West-East table.
  *
- * A pair belongs to the same table group when swapping their ownership
- * between West and East leaves each layout's root result unchanged at the
- * goals checked. This is weaker than equivalence of two observed plays at a
- * later defensive node; defensiveActionClassKey refines it using the cards
- * North/South still hold.
+ * A provisional approximation to SuitPlay's West-East x groups. SuitPlay
+ * explicitly caps its x cutoff at T: T and higher are always named. For lower
+ * cards we currently compare root results; SuitPlay compares every reported
+ * line's result row, so these low-card groups still need a fuller oracle.
  *
  * That is *not* "the swap keeps the score the same" — swapping two cards only
  * permutes the layout space, so scores are preserved for free. The test has to
  * be per layout, and it is enough to look at the base line's outcomes once:
  * if `win(σ(l)) !== win(l)` for some layout `l`, the two cards genuinely
- * distinguish a line and must stay separate (this is why the queen is named in
- * KT83|AJ74 while 9/6/5/2 collapse to `x`).
+ * distinguish a line and must stay separate.
  *
  * Cost: one solve per goal, then pure index arithmetic per candidate pair.
  */
@@ -91,6 +89,9 @@ export function defenderEquivalenceClasses(
 
   for (let i = 0; i < cards.length; i++) {
     for (let j = i + 1; j < cards.length; j++) {
+      // SuitPlay's display cutoff is at most T (FUN_0048b294): all cards
+      // at or above T remain named, even if a result row is invariant.
+      if (cards[i] >= 8 || cards[j] >= 8) continue;
       const swapped = swapDefenderOwnership(layouts, cards[i], cards[j]);
       const permutation = swapped.map((layout) => indexByKey.get(layoutKey(layout)) ?? -1);
       const invariant = outcomes.every((win) =>
