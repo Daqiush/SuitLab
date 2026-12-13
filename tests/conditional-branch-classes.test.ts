@@ -9,18 +9,29 @@ import { layoutWeights } from '../src/core/line';
 import { createSolverRegistry } from '../src/solver.worker';
 
 describe('defensive branches use the conditional result table', () => {
-  const setup = () => {
+  const setup = (forceRootFallback = true) => {
     const problem = problemFromHands(hand('AQJ763'), hand('95'), 1, SOUTH, 6);
     if (!problem?.line) throw new Error('missing deal');
-    const registry = createSolverRegistry();
+    const registry = createSolverRegistry({ conditionalBudget: {
+      maxMemoStates: 200_000,
+      maxWitnessNodes: 300_000, maxMillis: 20_000,
+    } });
     const solverId = registry.store(problem.line, problemToPayload(problem));
+    const fallbackRegistry = createSolverRegistry({ conditionalBudget: {
+      maxMemoStates: 1, maxWitnessNodes: 300_000, maxMillis: 20_000,
+    } });
+    const fallbackSolverId = fallbackRegistry.store(problem.line, problemToPayload(problem));
     const game = new Game(problem);
     game.routeAuthoritative = true;
     game.dynamicDefence = true;
     const answer = () => {
       const input = game.rationalInput();
       const { instanceId, version, ...request } = input;
-      return { ...registry.rationalSupport({ solverId, ...request, aim: game.defenceAim }),
+      const root = forceRootFallback && input.trick.length === 1 &&
+        input.westPlayed === 0 && input.eastPlayed === 0;
+      const engine = root ? fallbackRegistry : registry;
+      return { ...engine.rationalSupport({ solverId: root ? fallbackSolverId : solverId,
+        ...request, aim: game.defenceAim }),
         instanceId, version, indices: input.possible };
     };
     const observe = (card: number | null) =>
@@ -28,13 +39,39 @@ describe('defensive branches use the conditional result table', () => {
     return { game, answer, observe, problem, registry, solverId };
   };
 
+  it('uses the newly complete first-West proof and freezes it through later observations and undo', () => {
+    const { game, answer, observe, problem } = setup(false);
+    const initialRate = game.measureRate();
+    game.play(false, 3);
+    const west = answer();
+    expect(west.complete).toBe(true);
+    expect(new Set(west.branches)).toEqual(new Set([11, 0, 6, 8, null]));
+    const legalKing = problem.layouts.flatMap((h, i) => h[WEST] & hand('K') ? [i] : []);
+    observe(11);
+    const supported = game.rationalLayouts();
+    expect(supported).toHaveLength(4);
+    expect(legalKing).toHaveLength(16);
+    expect(supported.every((i) => legalKing.includes(i))).toBe(true);
+    const frozen = game.rationalEvents()[0];
+    game.play(true, 12);
+    const east = answer();
+    expect(east.complete).toBe(true);
+    expect(east.branches).not.toContain(null); // Eliminated by the frozen first-West proof.
+    observe(8);
+    expect(game.rationalEvents()[0]).toEqual(frozen);
+    expect(game.measureRate()).toBe(initialRate); // Defence observations do not debit the ledger.
+    expect(game.refutation).toBeNull();
+    expect(game.undoCard()).toBe(true);
+    expect(game.rationalLayouts()).toEqual(supported);
+    expect(game.rationalEvents()).toHaveLength(1);
+  });
+
   it('keeps T distinct from lower spots and merges 2/4 in the complete table', () => {
     const { game, answer, observe, problem, registry, solverId } = setup();
     game.play(false, 3); // South 5
     const uncertainWest = answer();
-    expect(uncertainWest.complete).toBe(false); // no proof that West must play K
-    expect(new Set(uncertainWest.branches))
-      .toEqual(new Set(uncertainWest.allowed.flat()));
+    expect(uncertainWest.complete).toBe(false); // explicitly exercise conservative root fallback
+    expect(new Set(uncertainWest.branches)).toEqual(new Set(uncertainWest.allowed.flat()));
     observe(11); // West K
     game.play(true, 12); // North A
     expect(game.currentSeat).toBe(EAST);
@@ -117,7 +154,7 @@ describe('defensive branches use the conditional result table', () => {
   });
 
   it('starts with the heuristic card but leaves every legal unproven response explorable', () => {
-    const { game, answer } = setup();
+    const { game, answer } = setup(true);
     game.play(false, 3);
     const west = answer();
     expect(west.complete).toBe(false);

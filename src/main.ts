@@ -616,6 +616,7 @@ async function resumeDynamicDefenceInner(): Promise<void> {
   while (game === current && current.status === 'playing' && !current.awaitingClear &&
       !current.northSouthToPlay) {
     const input = current.rationalInput();
+    const defenceStartedAt = performance.now();
     const key = routeKey(input.instanceId, input.version);
     if (defenceRequestKey === key) return;
     defenceRequestKey = key;
@@ -631,6 +632,7 @@ async function resumeDynamicDefenceInner(): Promise<void> {
       fileReport('后台求解失败', new Error('防守路线无答案'));
       return;
     }
+    const defenceAnsweredAt = performance.now();
     try {
       current.applySuggestedDefence({ ...answer, instanceId, version,
         indices: request.possible });
@@ -638,7 +640,14 @@ async function resumeDynamicDefenceInner(): Promise<void> {
       fileReport('后台求解失败', error);
       return;
     }
+    const defenceAppliedAt = performance.now();
     render();
+    if (new URLSearchParams(location.search).has('timing')) {
+      console.log(`[timing] 防守 Worker ${(defenceAnsweredAt - defenceStartedAt).toFixed(1)}ms | ` +
+        `冻结+推进 ${(defenceAppliedAt - defenceAnsweredAt).toFixed(1)}ms | ` +
+        `渲染 ${(performance.now() - defenceAppliedAt).toFixed(1)}ms | ` +
+        `合计 ${(performance.now() - defenceStartedAt).toFixed(1)}ms`);
+    }
   }
   if (game === current) prefetchRoute();
 }

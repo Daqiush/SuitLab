@@ -64,6 +64,9 @@ export interface ExtractInput {
   tableRankRuns?: readonly (readonly Card[])[];
   /** Optional hard limits for an experimental full conditional frontier. */
   budget?: { maxMemoStates: number; maxWitnessNodes: number; maxMillis: number };
+  /** Optional diagnostic sink; never changes the search or its frontier. */
+  onPrune?: (sample: { candidates: number; unique: number; dimensions: number;
+    kept?: number; comparisons?: number }) => void;
 }
 
 export class ExtractBudgetExceeded extends Error {
@@ -110,6 +113,20 @@ export interface ExtractResult {
   conditionalProfiles?: { cards: (Card | null)[]; outcomes: Int8Array; plan: Plan }[];
   /** Root result rows, only when trickFrontier is requested. */
   outcomeFrontier?: Int8Array[];
+}
+
+/** Exact product representation of a defensive root's conditional frontier.
+ * Each visible card starts a separate public history. Every factor keeps its
+ * entire child frontier; a complete route chooses one row from each factor.
+ * This is not a vector of separately chosen branch optima.
+ */
+export interface ConditionalFactors {
+  factors: { card: Card | null; outcomes: Int8Array[] }[];
+}
+
+export interface ConditionalFactorResult extends ConditionalFactors {
+  memoSize: number;
+  routeTables: number;
 }
 
 interface Node {
@@ -215,7 +232,17 @@ function expand(witness: Witness): Map<string, Action> {
 }
 
 /** Per-layout or root (card, layout) dominance. */
-function prune(entries: Entry[], useProfile = false, checkBudget?: () => void): Entry[] {
+function prune(entries: Entry[], useProfile = false, checkBudget?: () => void,
+  onPrune?: ExtractInput['onPrune']): Entry[] {
+  if (entries.length <= 1) {
+    if (onPrune) {
+      const sample = { candidates: entries.length, unique: entries.length,
+        dimensions: entries[0] ? (useProfile ? entries[0].profile! : entries[0].outcomes).length : 0 };
+      onPrune(sample);
+      onPrune({ ...sample, kept: entries.length, comparisons: 0 });
+    }
+    return entries;
+  }
   const kept: Entry[] = [];
   const seen = new Set<string>();
   const unique: Entry[] = [];
@@ -229,6 +256,8 @@ function prune(entries: Entry[], useProfile = false, checkBudget?: () => void): 
     unique.push(entry);
   }
   let comparisons = 0;
+  onPrune?.({ candidates: entries.length, unique: unique.length,
+    dimensions: unique[0] ? (useProfile ? unique[0].profile! : unique[0].outcomes).length : 0 });
   for (const entry of unique) {
     const vector = useProfile ? entry.profile! : entry.outcomes;
     const dominated = unique.some((other) => {
@@ -251,6 +280,9 @@ function prune(entries: Entry[], useProfile = false, checkBudget?: () => void): 
     });
     if (!dominated) kept.push(entry);
   }
+  onPrune?.({ candidates: entries.length, unique: unique.length,
+    dimensions: unique[0] ? (useProfile ? unique[0].profile! : unique[0].outcomes).length : 0,
+    kept: kept.length, comparisons });
   return kept;
 }
 
@@ -276,6 +308,17 @@ function play(node: Node, seat: Seat, card: Card | null,
 }
 
 export function extractPlan(input: ExtractInput): ExtractResult {
+  return runExtraction(input, false);
+}
+
+/** Numeric-only frontier for rational support; no Cartesian root materialisation. */
+export function extractConditionalFactors(input: ExtractInput): ConditionalFactorResult {
+  return runExtraction({ ...input, conditionalFrontier: true, coarseMemo: true }, true);
+}
+
+function runExtraction(input: ExtractInput, factoredRoot: false): ExtractResult;
+function runExtraction(input: ExtractInput, factoredRoot: true): ConditionalFactorResult;
+function runExtraction(input: ExtractInput, factoredRoot: boolean): ExtractResult | ConditionalFactorResult {
   if (input.tableRankRuns && (!input.trickFrontier || !input.coarseMemo || input.conditionalFrontier)) {
     throw new Error('table rank runs require coarse numeric trick-frontier search');
   }
@@ -305,6 +348,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   };
   let startNode: Node;
   let rootCards: (Card | null)[] = [];
+  let factors: ConditionalFactors['factors'] = [];
 
   const terminal = (node: Node, finalTricks: number): Entry[] => {
     const outcomes = new Int8Array(n).fill(-1);
@@ -374,7 +418,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
             });
           }
         }
-        result = prune(all, false, input.budget ? checkBudget : undefined);
+        result = prune(all, false, input.budget ? checkBudget : undefined, input.onPrune);
       }
     } else {
       const rootProfile = input.conditionalFrontier === true && node === startNode;
@@ -392,6 +436,13 @@ export function extractPlan(input: ExtractInput): ExtractResult {
       if (rootProfile) rootCards = [...options];
 
       const perCard = options.map((card) => solve(play(node, seat, card, input.tableRankRuns)));
+      if (rootProfile && factoredRoot) {
+        factors = options.map((card, i) => ({ card,
+          outcomes: perCard[i].map((entry) => Int8Array.from(entry.outcomes)) }));
+        // Only the numeric caller consumes this root; no route score, Plan or
+        // min-vector is inferred by choosing one row from each factor.
+        return [];
+      }
       let combined: Entry[] = [{ outcomes: new Int8Array(n).fill(-1), witness: LEAF,
         profile: rootProfile ? new Int8Array(0) : undefined }];
       for (const childEntries of perCard) {
@@ -424,7 +475,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
             });
           }
         }
-        combined = prune(next, rootProfile, input.budget ? checkBudget : undefined);
+        combined = prune(next, rootProfile, input.budget ? checkBudget : undefined, input.onPrune);
         if (combined.length === 0) break;
       }
       result = combined;
@@ -445,6 +496,7 @@ export function extractPlan(input: ExtractInput): ExtractResult {
   };
 
   const frontier = solve(startNode);
+  if (factoredRoot) return { factors, memoSize: memo.size, routeTables };
   let best = frontier[0];
   let bestScore = -Infinity;
   for (const entry of frontier) {

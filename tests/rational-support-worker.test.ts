@@ -49,7 +49,10 @@ describe('rational-support worker at a defensive decision', () => {
   it('completes the conditional frontier for eight layouts with the coarse cache', () => {
     const problem = problemFromHands(hand('AT98'), hand('K432'), Infinity, SOUTH, 4);
     if (!problem?.line) throw new Error('expected a solved deal');
-    const registry = createSolverRegistry();
+    // Completeness is checked against state/work limits. A busy parallel test
+    // run must not turn the production one-second fallback into a math failure.
+    const registry = createSolverRegistry({ conditionalBudget:
+      { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 20_000 } });
     const solverId = registry.store(problem.line, problemToPayload(problem));
     const possible = problem.layouts.map((_, index) => index).slice(0, 8);
     const response = handleSolverRequest({ type: 'rational-support', requestId: 8,
@@ -72,10 +75,11 @@ describe('rational-support worker at a defensive decision', () => {
       .toBe(true);
   });
 
-  it('keeps all legal cards when a larger frontier exceeds its budget', () => {
+  it('keeps all legal cards when the conditional search exceeds its budget', () => {
     const problem = problemFromHands(hand('KQJ84'), hand('T2'), Infinity, SOUTH, 4);
     if (!problem?.line) throw new Error('expected a solved deal');
-    const registry = createSolverRegistry();
+    const registry = createSolverRegistry({ conditionalBudget:
+      { maxMemoStates: 1, maxWitnessNodes: 300_000, maxMillis: 10_000 } });
     const solverId = registry.store(problem.line, problemToPayload(problem));
     const possible = problem.layouts.map((_, index) => index);
     const response = handleSolverRequest({ type: 'rational-support', requestId: 10,
@@ -93,4 +97,20 @@ describe('rational-support worker at a defensive decision', () => {
       return legal.length === 0 ? [null] : legal;
     }));
   });
+
+  it('completes the previously exploding 64-layout KQJ84|T2 decision within the same state/work limits', () => {
+    const problem = problemFromHands(hand('KQJ84'), hand('T2'), Infinity, SOUTH, 4)!;
+    const registry = createSolverRegistry({ conditionalBudget:
+      { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 20_000 } });
+    const solverId = registry.store(problem.line!, problemToPayload(problem));
+    const possible = problem.layouts.map((_, i) => i);
+    const result = registry.rationalSupport({ solverId, possible,
+      north: hand('KQJ84'), south: hand('2'), westPlayed: 0, eastPlayed: 0,
+      leader: SOUTH, trick: [8], tricksNS: 0, entries: Infinity,
+      played: [8], tricks: [] });
+    expect(result.complete).toBe(true);
+    expect(result.allowed).toHaveLength(64);
+    expect(result.allowed.reduce((sum, cards) => sum + cards.length, 0)).toBe(184);
+    expect(new Set(result.branches)).toEqual(new Set([7, 1, 12, null]));
+  }, 30_000);
 });

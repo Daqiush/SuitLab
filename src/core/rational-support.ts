@@ -3,13 +3,41 @@ import { NORTH, SOUTH, WEST, EAST, type Hands, type Seat } from './dd';
 import { distinctEqualValueObservations, sameHandEqualRank, swapDefenderOwnership } from './equivalence';
 import { nonDominated, rationalDefenceCards, type RationalPosition } from './rational';
 import { RationalHistory, type DefensiveAction } from './rational-history';
-import type { ExtractResult } from './plan-extract';
+import type { ConditionalFactors, ExtractResult } from './plan-extract';
 import type { Plan } from './route-value';
 
 export interface RouteFrontierForRationality {
   readonly plans: readonly Plan[];
   /** Must cover every declarer route admitted by the chosen rationality rule. */
   readonly complete: boolean;
+}
+
+type ConditionalBasis = NonNullable<ExtractResult['conditionalProfiles']> | ConditionalFactors;
+
+/** Preserve each card's full vector choices. Flat profiles keep their common
+ * route ordering; factors explicitly allow independent choices by observation. */
+function cardRows(basis: ConditionalBasis, n: number): Map<DefensiveAction, readonly Int8Array[]> {
+  if (!Array.isArray(basis)) {
+    const result = new Map<DefensiveAction, readonly Int8Array[]>();
+    for (const factor of basis.factors) {
+      if (result.has(factor.card) || factor.outcomes.length === 0 ||
+          factor.outcomes.some((row) => row.length !== n)) {
+        throw new Error('inconsistent conditional frontier shape');
+      }
+      result.set(factor.card, factor.outcomes);
+    }
+    return result;
+  }
+  const cards = basis[0]?.cards ?? [];
+  for (const profile of basis) {
+    if (profile.cards.length !== cards.length ||
+        profile.cards.some((card, i) => card !== cards[i]) ||
+        profile.outcomes.length !== cards.length * n) {
+      throw new Error('inconsistent conditional frontier shape');
+    }
+  }
+  return new Map(cards.map((card, i) => [card,
+    basis.map((profile) => profile.outcomes.subarray(i * n, (i + 1) * n))]));
 }
 
 /**
@@ -20,17 +48,17 @@ export interface RouteFrontierForRationality {
  */
 export function distinctConditionalObservations(
   layouts: readonly Hands[],
-  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  profiles: ConditionalBasis,
   candidates: readonly DefensiveAction[],
   allowed?: readonly (readonly DefensiveAction[])[],
   seat?: Seat,
   xClasses?: ReadonlyMap<number, readonly number[]>,
 ): DefensiveAction[] {
-  if (profiles.length === 0) {
+  const rows = cardRows(profiles, layouts.length);
+  if (rows.size === 0) {
     return seat === undefined ? [...candidates]
       : distinctEqualValueObservations(layouts, seat, candidates, allowed);
   }
-  const cards = profiles[0].cards;
   const n = layouts.length;
   if (allowed && allowed.length !== n) throw new Error('conditional support shape differs from layouts');
   const byLayout = new Map(layouts.map((hands, index) => [hands.join(','), index]));
@@ -43,19 +71,17 @@ export function distinctConditionalObservations(
     // through the independent same-hand consecutive-rank proof above.
     if (a >= 8 || b >= 8) return false;
     if (!xClasses?.get(a)?.includes(b)) return false;
-    const ai = cards.indexOf(a);
-    const bi = cards.indexOf(b);
-    if (ai < 0 || bi < 0) throw new Error('conditional frontier omits candidate card');
+    if (!rows.has(a) || !rows.has(b)) throw new Error('conditional frontier omits candidate card');
     const swapped = swapDefenderOwnership(layouts, a, b);
     const permutation = swapped.map((hands) => byLayout.get(hands.join(',')) ?? -1);
     if (permutation.some((index) => index < 0)) return false;
     if (allowed?.some((choices, index) =>
       choices.includes(a) !== allowed[permutation[index]].includes(b))) return false;
-    const signatures = (cardIndex: number, permute: (index: number) => number): string[] =>
-      profiles.map((profile) => Array.from({ length: n }, (_, index) =>
-        profile.outcomes[cardIndex * n + permute(index)]).join(',')).sort();
-    const left = signatures(ai, (index) => index);
-    const right = signatures(bi, (index) => permutation[index]);
+    const signatures = (card: DefensiveAction, permute: (index: number) => number): string[] =>
+      rows.get(card)!.map((values) => Array.from({ length: n }, (_, index) =>
+        values[permute(index)]).join(',')).sort();
+    const left = signatures(a, (index) => index);
+    const right = signatures(b, (index) => permutation[index]);
     return left.length === right.length && left.every((value, index) => value === right[index]);
   };
   const representatives: DefensiveAction[] = [];
@@ -107,20 +133,13 @@ export function conditionalDefenceChoices(
   seat: Seat,
   positions: ReadonlyMap<number, RationalPosition>,
   layoutOrder: readonly number[],
-  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  profiles: ConditionalBasis,
   complete: boolean,
 ): Map<number, readonly DefensiveAction[]> {
   if (seat === NORTH || seat === SOUTH) throw new Error('rational defence requires East or West');
   const layoutIndex = new Map(layoutOrder.map((layout, index) => [layout, index]));
   if (layoutIndex.size !== layoutOrder.length) throw new Error('duplicate layout in conditional frontier');
-  const cards = profiles[0]?.cards ?? [];
-  for (const profile of profiles) {
-    if (profile.cards.length !== cards.length ||
-        profile.cards.some((card, i) => card !== cards[i]) ||
-        profile.outcomes.length !== cards.length * layoutOrder.length) {
-      throw new Error('inconsistent conditional frontier shape');
-    }
-  }
+  const rows = cardRows(profiles, layoutOrder.length);
 
   const allowed = new Map<number, readonly DefensiveAction[]>();
   for (const layout of layouts) {
@@ -134,21 +153,34 @@ export function conditionalDefenceChoices(
       allowed.set(layout, [null]);
       continue;
     }
-    if (!complete || profiles.length === 0) {
+    if (!complete || rows.size === 0) {
       allowed.set(layout, legal);
       continue;
     }
     const vectors = new Map<number, number[]>();
     for (const card of legal) {
-      const action = cards.indexOf(card);
-      if (action < 0) throw new Error(`conditional frontier omits legal card ${card}`);
-      const values = profiles.map((profile) => profile.outcomes[action * layoutOrder.length + index]);
+      const options = rows.get(card);
+      if (!options) throw new Error(`conditional frontier omits legal card ${card}`);
+      const values = options.map((row) => row[index]);
       if (values.some((value) => value < 0)) {
         throw new Error(`conditional frontier omits layout ${layout} for card ${card}`);
       }
       vectors.set(card, values);
     }
-    allowed.set(layout, nonDominated(vectors));
+    if (Array.isArray(profiles)) allowed.set(layout, nonDominated(vectors));
+    else {
+      const ranges = new Map([...vectors].map(([card, values]) => [card,
+        values.reduce((range, value) => ({ min: Math.min(range.min, value),
+          max: Math.max(range.max, value) }), { min: Infinity, max: -Infinity })]));
+      // Each visible card admits an independent child route. Thus b is no
+      // worse than a for ALL route combinations iff max(b) <= min(a); strict
+      // improvement exists iff min(b) < max(a). Do not choose local argmax rows.
+      allowed.set(layout, legal.filter((card) => {
+        const mine = ranges.get(card)!;
+        return !legal.some((other) => other !== card &&
+          ranges.get(other)!.max <= mine.min && ranges.get(other)!.min < mine.max);
+      }));
+    }
   }
   return allowed;
 }
@@ -161,7 +193,7 @@ export function observeWithConditionalFrontier(
   seat: Seat,
   positions: ReadonlyMap<number, RationalPosition>,
   layoutOrder: readonly number[],
-  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  profiles: ConditionalBasis,
   complete: boolean,
 ): RationalHistory {
   return history.observe(
@@ -183,17 +215,16 @@ export function bestDefensiveObservations(
   layoutOrder: readonly number[],
   weights: readonly number[],
   allowed: ReadonlyMap<number, readonly DefensiveAction[]>,
-  profiles: NonNullable<ExtractResult['conditionalProfiles']>,
+  profiles: ConditionalBasis,
   target: number,
   aim: 'cooperate' | 'betray' = 'betray',
 ): { cards: DefensiveAction[]; declarerSuccessRate: number; declarerTricks: number } {
-  if (layoutOrder.length !== weights.length || profiles.length === 0) {
+  const rows = cardRows(profiles, layoutOrder.length);
+  if (layoutOrder.length !== weights.length || rows.size === 0) {
     throw new Error('defensive choice requires a complete weighted route frontier');
   }
-  const cards = profiles[0].cards;
   const candidates: { card: DefensiveAction; success: number; tricks: number }[] = [];
-  for (let action = 0; action < cards.length; action++) {
-    const card = cards[action];
+  for (const [card, options] of rows) {
     const slots = layoutOrder.flatMap((layout, slot) =>
       allowed.get(layout)?.includes(card) ? [slot] : []);
     if (slots.length === 0) continue;
@@ -201,16 +232,11 @@ export function bestDefensiveObservations(
     if (!(mass > 0)) throw new Error('defensive choice has no positive layout weight');
     let bestSuccess = -Infinity;
     let bestTricks = -Infinity;
-    for (const profile of profiles) {
-      if (profile.cards.length !== cards.length ||
-          profile.cards.some((value, i) => value !== cards[i]) ||
-          profile.outcomes.length !== cards.length * layoutOrder.length) {
-        throw new Error('inconsistent conditional frontier shape');
-      }
+    for (const values of options) {
       let successes = 0;
       let tricks = 0;
       for (const slot of slots) {
-        const value = profile.outcomes[action * layoutOrder.length + slot];
+        const value = values[slot];
         if (value < 0) throw new Error('rational action lacks a conditional result');
         successes += weights[slot] * Number(value >= target);
         tricks += weights[slot] * value;

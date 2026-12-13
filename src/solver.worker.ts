@@ -15,7 +15,8 @@
 import { generateProblem, problemFromHands, problemFromPayload, problemToPayload, type Problem } from './core/problem';
 import { layoutWeights, type LineSolver, type LineState } from './core/line';
 import { extractOptimalPlan } from './core/plan-recover';
-import { ExtractBudgetExceeded, extractPlan, type ExtractResult } from './core/plan-extract';
+import { ExtractBudgetExceeded, extractConditionalFactors, type ConditionalFactorResult,
+  type ExtractInput } from './core/plan-extract';
 import { bestDefensiveObservations, conditionalDefenceChoices, distinctConditionalObservations } from './core/rational-support';
 import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './core/dd';
 import { defenderEquivalenceClasses, distinctEqualValueObservations } from './core/equivalence';
@@ -89,7 +90,9 @@ export interface SolverRegistry {
     declarerSuccessRate: number; complete: boolean };
 }
 
-export function createSolverRegistry(): SolverRegistry {
+export function createSolverRegistry(options: {
+  conditionalBudget?: NonNullable<ExtractInput['budget']>;
+} = {}): SolverRegistry {
   const solvers = new Map<
     number,
     {
@@ -216,11 +219,11 @@ export function createSolverRegistry(): SolverRegistry {
       });
       const start = { leader: input.leader, trick: input.trick, tricksNS: input.tricksNS,
         entries: input.entries, played: input.played, tricks: input.tricks };
-      let result: ExtractResult;
+      let result: ConditionalFactorResult;
       try {
-        result = extractPlan({ layouts, start, target: entry.payload.target,
-          conditionalFrontier: true, coarseMemo: true,
-          budget: { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 1_000 },
+        result = extractConditionalFactors({ layouts, start, target: entry.payload.target,
+          budget: options.conditionalBudget ??
+            { maxMemoStates: 200_000, maxWitnessNodes: 300_000, maxMillis: 1_000 },
         });
       } catch (error) {
         if (!(error instanceof ExtractBudgetExceeded)) throw error;
@@ -275,12 +278,12 @@ export function createSolverRegistry(): SolverRegistry {
         hands: layouts[slot].hands, ...start, target: entry.payload.target,
       }]));
       const choices = conditionalDefenceChoices(input.possible, seat, positions,
-        input.possible, result.conditionalProfiles ?? [], true);
+        input.possible, result, true);
       const choice = bestDefensiveObservations(input.possible,
-        layouts.map((layout) => layout.weight), choices, result.conditionalProfiles ?? [],
+        layouts.map((layout) => layout.weight), choices, result,
         entry.payload.target, input.aim);
       const liveHands = layouts.map((layout) => layout.hands);
-      const profiles = result.conditionalProfiles ?? [];
+      const profiles = result;
       const allowedByLayout = input.possible.map((index) => [...choices.get(index)!]);
       const rationalCards = [...new Set(input.possible.flatMap((index) => choices.get(index)!))];
       // Named-card runs need no table lookup. Load the provisional x groups
