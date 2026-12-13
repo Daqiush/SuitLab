@@ -1,6 +1,6 @@
 import { cardsOf } from './cards';
-import { NORTH, SOUTH, type Hands, type Seat } from './dd';
-import { swapDefenderOwnership } from './equivalence';
+import { NORTH, SOUTH, WEST, EAST, type Hands, type Seat } from './dd';
+import { distinctEqualValueObservations, sameHandEqualRank, swapDefenderOwnership } from './equivalence';
 import { nonDominated, rationalDefenceCards, type RationalPosition } from './rational';
 import { RationalHistory, type DefensiveAction } from './rational-history';
 import type { ExtractResult } from './plan-extract';
@@ -13,27 +13,36 @@ export interface RouteFrontierForRationality {
 }
 
 /**
- * Quotient recommended observations by the complete conditional result table.
- * Two cards share a branch only when exchanging their ownership maps every
- * live layout onto another live layout, rational support corresponds under
- * that exchange, and the entire set of conditional route outcomes agrees.
- * A matching target rate alone is insufficient: the full trick counts and
- * the layout correspondence matter.
+ * Quotient observations by either proven same-hand consecutive ranks or by
+ * the low-card x class together with the complete conditional result table.
+ * The x branch additionally requires ownership permutation, rational support,
+ * and every conditional route outcome to agree. A matching rate is insufficient.
  */
 export function distinctConditionalObservations(
   layouts: readonly Hands[],
   profiles: NonNullable<ExtractResult['conditionalProfiles']>,
   candidates: readonly DefensiveAction[],
   allowed?: readonly (readonly DefensiveAction[])[],
+  seat?: Seat,
+  xClasses?: ReadonlyMap<number, readonly number[]>,
 ): DefensiveAction[] {
-  if (profiles.length === 0) return [...candidates];
+  if (profiles.length === 0) {
+    return seat === undefined ? [...candidates]
+      : distinctEqualValueObservations(layouts, seat, candidates, allowed);
+  }
   const cards = profiles[0].cards;
   const n = layouts.length;
   if (allowed && allowed.length !== n) throw new Error('conditional support shape differs from layouts');
   const byLayout = new Map(layouts.map((hands, index) => [hands.join(','), index]));
   const equivalent = (a: DefensiveAction, b: DefensiveAction): boolean => {
     if (a === b) return true;
-    if (a === null || b === null || byLayout.size !== n) return false;
+    if (a === null || b === null) return false;
+    if (seat !== undefined && sameHandEqualRank(layouts, seat, a, b, allowed)) return true;
+    if (byLayout.size !== n) return false;
+    // SuitPlay never prints T or higher as x. Named cards may collapse only
+    // through the independent same-hand consecutive-rank proof above.
+    if (a >= 8 || b >= 8) return false;
+    if (!xClasses?.get(a)?.includes(b)) return false;
     const ai = cards.indexOf(a);
     const bi = cards.indexOf(b);
     if (ai < 0 || bi < 0) throw new Error('conditional frontier omits candidate card');

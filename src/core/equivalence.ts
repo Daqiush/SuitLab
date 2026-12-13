@@ -16,7 +16,7 @@
  */
 
 import { Card, countOf } from './cards';
-import { EAST, Hands, WEST } from './dd';
+import { EAST, Hands, type Seat, WEST } from './dd';
 import { LineSolver, type LineState } from './line';
 
 /** Swap the ownership of two cards between the two defenders. */
@@ -122,6 +122,45 @@ export function defenderEquivalenceClasses(
 export function classOf(classes: Map<Card, string>, card: Card): number[] {
   const id = classes.get(card);
   return id === undefined ? [] : id.split(',').map(Number);
+}
+
+/** Adjacent ranks in the same defender's hand are interchangeable on play. */
+export function sameHandEqualRank(
+  layouts: readonly Hands[], seat: Seat, a: Card, b: Card,
+  allowed?: readonly (readonly (Card | null)[])[],
+): boolean {
+  if (seat !== WEST && seat !== EAST) return false;
+  if (a === b) return true;
+  const low = Math.min(a, b);
+  const high = Math.max(a, b);
+  const run = ((1 << (high - low + 1)) - 1) << low;
+  let present = false;
+  for (let i = 0; i < layouts.length; i++) {
+    const hand = layouts[i][seat];
+    const hasA = (hand & (1 << a)) !== 0;
+    const hasB = (hand & (1 << b)) !== 0;
+    if (hasA !== hasB || (hasA && (hand & run) !== run)) return false;
+    if (allowed && allowed[i].includes(a) !== allowed[i].includes(b)) return false;
+    present ||= hasA;
+  }
+  return present;
+}
+
+/** Keep one observation per proven same-hand consecutive-rank run. */
+export function distinctEqualValueObservations(
+  layouts: readonly Hands[], seat: Seat, candidates: readonly (Card | null)[],
+  allowed?: readonly (readonly (Card | null)[])[],
+): (Card | null)[] {
+  if (allowed && allowed.length !== layouts.length) {
+    throw new Error('equal-rank support shape differs from layouts');
+  }
+  const representatives: (Card | null)[] = [];
+  for (const card of candidates) {
+    if (card !== null && representatives.some((other) => other !== null &&
+      sameHandEqualRank(layouts, seat, card, other, allowed))) continue;
+    if (!representatives.includes(card)) representatives.push(card);
+  }
+  return representatives;
 }
 
 /**

@@ -39,7 +39,10 @@ describe('rational-support worker at a defensive decision', () => {
     }, undefined, registry);
     if (cooperation.type !== 'rational-support') throw new Error('unexpected response');
     expect(cooperation.allowed).toEqual(response.allowed);
-    expect(cooperation.recommended).toEqual([9]); // Q/J swap is symmetric here.
+    // Q and J are together only in one of the three possible layouts.
+    // Seeing either card distinguishes the other layouts, so they are not
+    // the same-hand consecutive-rank class over this whole belief.
+    expect(cooperation.recommended).toEqual([9, 10]);
     expect(cooperation.declarerSuccessRate).toBe(1);
   });
 

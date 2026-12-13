@@ -18,7 +18,7 @@ import { extractOptimalPlan } from './core/plan-recover';
 import { ExtractBudgetExceeded, extractPlan, type ExtractResult } from './core/plan-extract';
 import { bestDefensiveObservations, conditionalDefenceChoices, distinctConditionalObservations } from './core/rational-support';
 import { DoubleDummySolver, EAST, NORTH, SOUTH, WEST, type Hands, type Seat } from './core/dd';
-import { defenderEquivalenceClasses } from './core/equivalence';
+import { defenderEquivalenceClasses, distinctEqualValueObservations } from './core/equivalence';
 import { GameHost } from './core/game-host';
 import { mulberry32 } from './core/rng';
 import { cardsOf, type Card } from './core/cards';
@@ -264,8 +264,11 @@ export function createSolverRegistry(): SolverRegistry {
         // Without a complete route basis none of the other legal observations
         // has been ruled out. Keep the heuristic first for the initial deal,
         // and expose the others to the branch explorer.
-        return { allowed, recommended: preferred,
-          branches: [...preferred, ...actions.filter((card) => !preferred.includes(card))],
+        const liveHands = layouts.map((layout) => layout.hands);
+        return { allowed,
+          recommended: distinctEqualValueObservations(liveHands, seat, preferred, allowed),
+          branches: distinctEqualValueObservations(liveHands, seat,
+            [...preferred, ...actions.filter((card) => !preferred.includes(card))], allowed),
           declarerSuccessRate: bestSuccess, complete: false };
       }
       const positions = new Map(input.possible.map((index, slot) => [index, {
@@ -280,12 +283,16 @@ export function createSolverRegistry(): SolverRegistry {
       const profiles = result.conditionalProfiles ?? [];
       const allowedByLayout = input.possible.map((index) => [...choices.get(index)!]);
       const rationalCards = [...new Set(input.possible.flatMap((index) => choices.get(index)!))];
+      // Named-card runs need no table lookup. Load the provisional x groups
+      // only when at least two lower cards could actually merge.
+      const xClasses = rationalCards.filter((card) => card !== null && card < 8).length > 1
+        ? new Map<Card, Card[]>(this.classes(input.solverId)) : undefined;
       return { allowed: allowedByLayout,
         recommended: distinctConditionalObservations(
-          liveHands, profiles, choice.cards, allowedByLayout),
+          liveHands, profiles, choice.cards, allowedByLayout, seat, xClasses),
         branches: distinctConditionalObservations(liveHands, profiles,
           [...choice.cards, ...rationalCards.filter((card) => !choice.cards.includes(card))],
-          allowedByLayout),
+          allowedByLayout, seat, xClasses),
         declarerSuccessRate: choice.declarerSuccessRate,
         complete: true };
     },

@@ -27,7 +27,7 @@ import {
 import { Problem } from './problem';
 import { LineSolver, LineState, layoutWeights, type ForcedStep } from './line';
 import { mulberry32 } from './rng';
-import { defensiveActionClassKey } from './equivalence';
+import { defensiveActionClassKey, distinctEqualValueObservations } from './equivalence';
 import { RationalHistory, type DefensiveAction } from './rational-history';
 import { fineRouteKey } from './plan-recover';
 
@@ -1249,7 +1249,7 @@ export class Game {
     const fewest = Math.min(...tied.map((candidate) => candidate.held));
     const strongest = tied.filter((candidate) => candidate.held <= fewest + 1e-9);
 
-    return { seat, card: this.pickTie(this.dedupeByClass(strongest)).card };
+    return { seat, card: this.pickTie(this.dedupeByClass(strongest, seat)).card };
   }
 
   /** Tricks the declarer ends up with after this defensive card (one layout). */
@@ -1271,8 +1271,13 @@ export class Game {
    * must not walk them as three separate branches.
    */
   private dedupeByClass<T extends { card: Card | null }>(
-    tied: T[], supportOf?: (candidate: T) => string,
+    tied: T[], seat: Seat, supportOf?: (candidate: T) => string,
   ): T[] {
+    const equalRankCards = new Set(distinctEqualValueObservations(
+      this.possible.map((index) => this.handsFor(index)), seat,
+      tied.map((candidate) => candidate.card),
+    ));
+    tied = tied.filter((candidate) => equalRankCards.has(candidate.card));
     const classes = this.problem.defenderClasses;
     if (!classes) return tied;
     const seen = new Set<string>();

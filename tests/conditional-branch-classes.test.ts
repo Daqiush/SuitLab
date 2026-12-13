@@ -25,11 +25,11 @@ describe('defensive branches use the conditional result table', () => {
     };
     const observe = (card: number | null) =>
       expect(game.applyDefensiveObservation({ ...answer(), card })).toBe(true);
-    return { game, answer, observe, problem };
+    return { game, answer, observe, problem, registry, solverId };
   };
 
   it('keeps T distinct from lower spots and merges 2/4 in the complete table', () => {
-    const { game, answer, observe, problem } = setup();
+    const { game, answer, observe, problem, registry, solverId } = setup();
     game.play(false, 3); // South 5
     const uncertainWest = answer();
     expect(uncertainWest.complete).toBe(false); // no proof that West must play K
@@ -56,6 +56,7 @@ describe('defensive branches use the conditional result table', () => {
     });
     expect(distinctConditionalObservations(
       live.map(({ hands }) => hands), table.conditionalProfiles!, [0, 2, 6, 8],
+      undefined, EAST, new Map(registry.classes(solverId)),
     )).toEqual([0, 6, 8]); // 2/4 same; 8/T different.
     expect(game.applySuggestedDefence(east)).toBe(true);
     expect(game.eastPlayed).toBe(hand('T'));
