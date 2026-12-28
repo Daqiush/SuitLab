@@ -909,9 +909,9 @@ export class Game {
       throw new Error('worker recommended no historically supported defensive card');
     }
     const aim = this.defenceAim;
-    // Start with a best card for the current aim, while 下一分支 can visit all
-    // historically allowed observation classes. A budget fallback supplies
-    // every legal observation without claiming those alternatives are optimal.
+    // The worker supplies observation classes compatible with this training
+    // aim. Frozen rational admissibility remains in allowed, even for a card
+    // omitted from the explorer because it cannot serve cooperation/betrayal.
     const branches = answer.branches ?? answer.recommended;
     if (branches.some((card) => !answer.allowed.some((options) => options.includes(card)))) {
       throw new Error('worker supplied an unsupported defensive branch');

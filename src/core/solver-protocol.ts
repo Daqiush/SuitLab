@@ -109,10 +109,13 @@ export type SolverResponse =
       playedRate: number }
   | { type: 'rational-support'; requestId: number; allowed: (Card | null)[][];
       /** Best actions for the current defence aim. */
-      recommended: (Card | null)[]; branches: (Card | null)[];
+      recommended: (Card | null)[];
+      /** Distinct rational classes compatible with the current training aim;
+       * incomplete solving only removes observations proved infeasible. */
+      branches: (Card | null)[];
       /** Existing observation classes with legality-only mechanical certificates. */
       trivial?: (Card | null)[];
-      /** All distinct rational observations; all legal ones on budget fallback. */
+      /** Success rate of the selected recommendation tier. */
       declarerSuccessRate: number; complete: boolean }
   | { type: 'defender-classes'; requestId: number; classes: [Card, Card[]][] }
   | { type: 'game-view'; requestId: number; view: GameViewData }

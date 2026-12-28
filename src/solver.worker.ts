@@ -235,6 +235,7 @@ export function createSolverRegistry(options: {
         global: { cards: (Card | null)[]; declarerSuccessRate: number },
         choose: (eligible: (Card | null)[]) => typeof global,
         equivalent: (a: Card | null, b: Card | null) => boolean,
+        complete = true,
       ) => {
         const proved = provenTrivialDefence(entry.payload.layouts,
           input, actions, options.trivialityBudget).cards;
@@ -248,7 +249,18 @@ export function createSolverRegistry(options: {
         const ordinary = actions.filter(card => !trivial.includes(representative.get(card)!));
         const choice = preferNontrivialDefence(global, ordinary.length ? choose(ordinary) : undefined,
           input.aim ?? 'betray');
-        return { branches, trivial, recommended: [...new Set(choice.cards.map(card => representative.get(card)!))],
+        // Keep rational admissibility separate from training feasibility. A
+        // correct declarer must not be sent down a known losing observation.
+        // In fallback mode DD failure proves cooperation impossible, but DD
+        // success in every layout does NOT prove a common winning policy.
+        const feasible = branches.filter(rep => actions.some(card => {
+          if (representative.get(card) !== rep) return false;
+          const rate = choose([card]).declarerSuccessRate;
+          return input.aim === 'cooperate' ? rate > 1e-12 : !complete || rate < 1 - 1e-12;
+        }));
+        const explored = feasible.length ? feasible : branches;
+        return { branches: explored, trivial: trivial.filter(card => explored.includes(card)),
+          recommended: [...new Set(choice.cards.map(card => representative.get(card)!))],
           declarerSuccessRate: choice.declarerSuccessRate };
       };
       let result: ConditionalFactorResult;
@@ -309,7 +321,7 @@ export function createSolverRegistry(options: {
         const branches = distinctEqualValueObservations(liveHands, seat,
           [...preferred, ...actions.filter((card) => !preferred.includes(card))], allowed);
         return { allowed, ...prioritise(branches, actions, global, choose,
-          (a, b) => distinctEqualValueObservations(liveHands, seat, [a, b], allowed).length === 1),
+          (a, b) => distinctEqualValueObservations(liveHands, seat, [a, b], allowed).length === 1, false),
           complete: false };
       }
       const positions = new Map(input.possible.map((index, slot) => [index, {

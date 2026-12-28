@@ -49,7 +49,8 @@ function meter(limit: ProofBudget): Meter {
 
 /** One COMMON public policy, AND over every legal defensive observation.
  * The only admitted choices are guaranteed winners/low follows under one, or
- * low leads towards a guarded, physically certain one-way finesse. It does not
+ * leads towards a guarded, physically certain one-way finesse, including
+ * an honour lead that forces the known opposing honour to cover. It does not
  * ask an optimal-route solver whether some complicated 100% route exists. */
 function prove(start: Node, work: Meter): boolean {
   const memo = new Map<string, boolean>();
@@ -94,7 +95,7 @@ function prove(start: Node, work: Meter): boolean {
     const actionWorks = (seat: Seat, card: Card, entries: number, leader: Seat): boolean => {
       const child = play(seat, card, entries, leader);
       if (guaranteed(child)) return visit(child);
-      if (node.trick.length !== 0 || card !== lowest(known[seat])) return false;
+      if (node.trick.length !== 0) return false;
       const partner = seatAt(seat, 2);
       const preceding = seatAt(seat, 1);
       const following = seatAt(seat, 3);
@@ -104,7 +105,7 @@ function prove(start: Node, work: Meter): boolean {
       // A guard above all opposition and an intermediate winner on the known
       // side are required. Which defender owns the threat must follow from L.
       const finesse = highest(known[partner]) > Math.max(before, after) &&
-        receiver.some(r => r > after && r < before && card < r);
+        receiver.some(r => r > after && r < before) && card < highest(known[partner]);
       return finesse && visit(child);
     };
     const seat = seatAt(node.leader, node.trick.length);

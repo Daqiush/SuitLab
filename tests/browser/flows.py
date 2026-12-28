@@ -170,12 +170,29 @@ def run_case(browser, name):
         "rapid-branch": 'n=AT98&s=K432&entries=inf&target=4&leader=s',
         "rapid-restart": 'n=AT98&s=K432&entries=inf&target=4&leader=s',
         "zero-stuck": 'n=AQJT987&s=65&entries=0&target=6&leader=n',
+        "cooperation-akt532": 'n=AT532&s=KJ94&entries=inf&target=5&leader=s',
         "trivial-king": 'n=AQJT987&s=65&entries=0&target=7&leader=s',
         "trivial-queen": 'n=AKJT9&s=8765&entries=0&target=5&leader=n',
     }
     flow = Flow(browser, name, queries[name])
     try:
-        if name == 'trivial-king':
+        if name == 'cooperation-akt532':
+            prefixes = []
+            for branch in range(5):
+                state = flow.play('south', 11)
+                assert state['trick']['west'] != 'PASS', state
+                state = flow.play('north', 0)
+                prefixes.append((state['trick']['west'], state['trick']['east']))
+                if branch == 0:
+                    assert state['trick']['east'] != 'PASS', state
+                flow.finish('达标', keep_rate=True)
+                if branch < 4:
+                    flow.page.locator('#branch').click()
+                    flow.phase()
+            assert len(set(prefixes)) == 5, prefixes
+            assert any(east == 'PASS' for _, east in prefixes), prefixes
+            flow.details['first_trick_branches'] = prefixes
+        elif name == 'trivial-king':
             prefixes = []
             for attempt in range(6):
                 state = flow.play('south', 3)
@@ -239,7 +256,7 @@ def run_case(browser, name):
             flow.finish('达标', keep_rate=True)
         elif name == 'branches':
             prefixes = []
-            for branch in range(5):
+            for branch in range(4):
                 state = flow.play('south', 3)
                 prefixes.append(state['trick']['west'])
                 flow.details['west_prefixes'] = list(prefixes)
@@ -247,7 +264,7 @@ def run_case(browser, name):
                 flow.page.locator('#branch').click()
                 state = flow.phase()
                 assert state['north'] == flow.initial['north'] and state['south'] == flow.initial['south'], state
-            assert set(prefixes) == {'K', '2', '8', 'T', 'PASS'}, prefixes
+            assert set(prefixes) == {'K', '2', '8', 'T'}, prefixes
         elif name == 'rapid-branch':
             flow.page.evaluate("window.__solverDelay['rational-support'] = 800")
             flow.page.locator('#south [data-card="0"]').click()
@@ -345,7 +362,7 @@ def run_case(browser, name):
 def main():
     global BASE_URL
     parser = argparse.ArgumentParser()
-    cases_all = ['normal', 'early-target', 'mistake', 'finite', 'zero', 'branches', 'rapid', 'rapid-branch', 'rapid-restart', 'zero-stuck', 'trivial-king', 'trivial-queen']
+    cases_all = ['normal', 'early-target', 'mistake', 'finite', 'zero', 'branches', 'rapid', 'rapid-branch', 'rapid-restart', 'zero-stuck', 'trivial-king', 'trivial-queen', 'cooperation-akt532']
     parser.add_argument('--case', nargs='+', choices=[*cases_all, 'all'], default=['all'])
     parser.add_argument('--port', type=int, default=5199)
     args = parser.parse_args()

@@ -111,7 +111,7 @@ describe('rational-support worker at a defensive decision', () => {
     expect(result.complete).toBe(true);
     expect(result.allowed).toHaveLength(64);
     expect(result.allowed.reduce((sum, cards) => sum + cards.length, 0)).toBe(184);
-    expect(new Set(result.branches)).toEqual(new Set([7, 1, 12, null]));
+    expect(new Set(result.branches)).toEqual(new Set([1, 12, null]));
   }, 30_000);
 
   it('returns complete rational choices for all 128 AKT83|5 distributions within the production work caps', () => {

@@ -45,7 +45,7 @@ describe('defensive branches use the conditional result table', () => {
     game.play(false, 3);
     const west = answer();
     expect(west.complete).toBe(true);
-    expect(new Set(west.branches)).toEqual(new Set([11, 0, 6, 8, null]));
+    expect(new Set(west.branches)).toEqual(new Set([11, 0, 6, 8]));
     const legalKing = problem.layouts.flatMap((h, i) => h[WEST] & hand('K') ? [i] : []);
     observe(11);
     const supported = game.rationalLayouts();
@@ -71,7 +71,7 @@ describe('defensive branches use the conditional result table', () => {
     game.play(false, 3); // South 5
     const uncertainWest = answer();
     expect(uncertainWest.complete).toBe(false); // explicitly exercise conservative root fallback
-    expect(new Set(uncertainWest.branches)).toEqual(new Set(uncertainWest.allowed.flat()));
+    expect(new Set(uncertainWest.branches)).toEqual(new Set(uncertainWest.allowed.flat().filter(card => card !== null)));
     observe(11); // West K
     game.play(true, 12); // North A
     expect(game.currentSeat).toBe(EAST);
@@ -79,7 +79,7 @@ describe('defensive branches use the conditional result table', () => {
     expect(east.complete).toBe(true);
     expect(east.trivial).toContain(8); // Dropping T makes this continuation mechanical.
     expect(east.recommended).not.toContain(8); // Keep it, but explore it later.
-    expect(new Set(east.branches)).toEqual(new Set([0, 6, 8, null]));
+    expect(new Set(east.branches)).toEqual(new Set([0, 6, 8]));
     const input = game.rationalInput();
     const weights = layoutWeights(problem.north, problem.south, problem.layouts);
     const live = input.possible.map((index) => ({
@@ -100,7 +100,7 @@ describe('defensive branches use the conditional result table', () => {
     // conditional equivalence classes; it is no longer the default reaction.
     expect(game.applySuggestedDefence({ ...east, recommended: [8] })).toBe(true);
     expect(game.eastPlayed).toBe(hand('T'));
-    expect(game.branchChoices).toEqual([4]);
+    expect(game.branchChoices).toEqual([3]);
     game.clearTrick();
     game.play(false, 7); // South 9
     expect(game.currentSeat).toBe(WEST);
@@ -156,14 +156,14 @@ describe('defensive branches use the conditional result table', () => {
     expect(game.eastPlayed).not.toBe(initial);
   });
 
-  it('starts with the heuristic card but leaves every legal unproven response explorable', () => {
+  it('keeps legal fallback support but excludes a cooperation branch proved impossible even double-dummy', () => {
     const { game, answer } = setup(true);
     game.play(false, 3);
     const west = answer();
     expect(west.complete).toBe(false);
     expect(game.applySuggestedDefence(west)).toBe(true);
     expect(game.westPlayed).toBe(hand('K'));
-    expect(game.branchChoices).toEqual([6]);
+    expect(game.branchChoices).toEqual([5]);
     expect(game.hasMoreBranches()).toBe(true);
     const observed = new Set<number | null>([11]);
     while (game.nextBranch()) {
@@ -173,6 +173,6 @@ describe('defensive branches use the conditional result table', () => {
         : Math.log2(game.westPlayed);
       observed.add(card);
     }
-    expect(observed).toEqual(new Set([0, 2, 6, 8, 11, null]));
+    expect(observed).toEqual(new Set([0, 2, 6, 8, 11]));
   });
 });
